@@ -8,14 +8,14 @@
   var E = window.ERP2; if (!E) return;
   var $ = E.$, el = E.el;
 
-  var TILE = { exp: 'tileExp', doc: 'tileDoc', ops: 'tileOps', task: 'tileTask', close: 'tileClose', jnl: 'tileJnl', site: 'tileSite' };
-  var VIEW_KEY = { vHome: 'home', vApv: 'apv', vExp: 'exp', vDoc: 'doc', vOps: 'ops', vTask: 'task', vClose: 'close', vOrg: 'org', vJnl: 'jnl', vSite: 'site' };
+  var TILE = { exp: 'tileExp', doc: 'tileDoc', ops: 'tileOps', task: 'tileTask', close: 'tileClose', jnl: 'tileJnl', site: 'tileSite', ref: 'tileRef' };
+  var VIEW_KEY = { vHome: 'home', vApv: 'apv', vExp: 'exp', vDoc: 'doc', vOps: 'ops', vTask: 'task', vClose: 'close', vOrg: 'org', vJnl: 'jnl', vSite: 'site', vRef: 'ref' };
   var SIDE_VIEWS = ['vOrg', 'vStamp', 'vAdmin', 'vApv'];   // 나갈 때 정리 단계(홈으로 버튼)를 거쳐야 하는 화면
   var APPROVE = { exp: 1, doc: 1, ops: 1 };
   var opener = null, pollTimer = 0;
 
   function current() {
-    var views = ['vHome', 'vApv', 'vOrg', 'vStamp', 'vAdmin', 'vExp', 'vClose', 'vOps', 'vDoc', 'vTask', 'vJnl', 'vSite'];
+    var views = ['vHome', 'vApv', 'vOrg', 'vStamp', 'vAdmin', 'vExp', 'vClose', 'vOps', 'vDoc', 'vTask', 'vJnl', 'vSite', 'vRef'];
     for (var i = 0; i < views.length; i++) if (!$(views[i]).classList.contains('hide')) return views[i];
     return '';
   }
@@ -94,6 +94,7 @@
       body.appendChild(item('업무 지시', '지시 · 기한 · 완료 확인', function () { openTile('task'); }));
       if (me.role === '현장소장') body.appendChild(item('작업일지', '나만 보는 하루 기록 · 검색', function () { openTile('jnl'); }));
       body.appendChild(item('공구 자료', '착공내역 · 설계도면', function () { openTile('site'); }));
+      body.appendChild(item('기준 자료', '제출서류 기한 · 내역·수량 · 설계변경 · 안전보건', function () { openTile('ref'); }));
       body.appendChild(item('월 마감', '점검 · 마감 · 본사 제출 엑셀', function () { openTile('close'); }));
       body.appendChild(item('조직표', '', function () { leaveSide(); $('btnOrg').click(); }));
     }

@@ -1,5 +1,6 @@
 /**
  * HN28 현장 ERP v2 — 서버 (Apps Script)  1단계 로그인·직원 관리 / 2단계 경비 입력·결재·문서번호·영수증 / 3단계 월 마감·누락분 / 4단계 작업일보
+ *  v2.33: 기준 자료 — 제출서류 기한 알림(대시보드)·개소별 내역/수량/도면 쪽 조회·공종/품셈 검색·설계변경 이력·내역·수량 확인·안전보건대장 이행 확인. 기준 시트는 읽기만, 입력 칸만 쓴다
  *  v2.32: 경비 빠른 입력 — 영수증만 올리기(quickReceipt)·사진 따로 올리기(addReceipt)·거래처 기억(expHints)·내 초안(listExpenses drafts). 경비 시트 맨 뒤에 「자동입력」「자동메모」 열 추가
  *  v2.28: 작업일보 출력(opsReport) — 감리단 보고 양식 PDF, 일일·기간·월간
  *  v2.31: v2.30 출력본(갑지+본문+붙임 PDF 병합) 기능 삭제 — 현장소장 지시(잘 작동하지 않음)
@@ -82,7 +83,7 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.32' }; }
+function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.33' }; }
 
 function route_(req) {
   const t0 = Date.now();
@@ -158,6 +159,17 @@ function route_(req) {
       case 'deleteJournal': out = deleteJournal_(req); break;
       case 'siteInfo': out = siteInfo_(req); break;
       case 'siteDrawing': out = siteDrawing_(req); break;
+      case 'refDocs': out = refDocs_(req); break;
+      case 'refDocDone': out = refDocDone_(req); break;
+      case 'refSite': out = refSite_(req); break;
+      case 'refSearch': out = refSearch_(req); break;
+      case 'chgList': out = chgList_(req); break;
+      case 'chgSave': out = chgSave_(req); break;
+      case 'chgStatus': out = chgStatus_(req); break;
+      case 'linkList': out = linkList_(req); break;
+      case 'linkConfirm': out = linkConfirm_(req); break;
+      case 'hazList': out = hazList_(req); break;
+      case 'hazSave': out = hazSave_(req); break;
       default: out = fail_('UNKNOWN_ACTION', '알 수 없는 요청입니다.');
     }
   } catch (err) {
@@ -621,7 +633,7 @@ function getMaster_(req) {
     sites: SITES.map(function (r) { const p = opsPlan_()[r[0]] || ['', '']; return { no: r[0], code: r[1], route: r[2], location: r[3], work: r[4], planStart: p[0], planEnd: p[1] }; }),
     holidays: opsHolidays_(), opsWeather: OPS_WEATHER, opsKinds: OPS_KINDS,
     execBudget: EXEC_BUDGET, closed: closedMonths_(true), manager: siteManagerName_(),
-    maxReceipts: MAX_RECEIPTS, today: nowStr_().slice(0, 10), quick: true
+    maxReceipts: MAX_RECEIPTS, today: nowStr_().slice(0, 10), quick: true, ref: true
   };
 }
 
@@ -3197,6 +3209,14 @@ function dashboard_(req) {
   // ⑤ 루트 폴더 자동처리 기록(예약 작업이 「자동처리기록」 시트에 한 줄씩 남긴다)
   const autoAll = autoRows_(ss), autoOpen = autoAll.filter(function (o) { return o.status === AUTO_OPEN; });
   if (isGm) add('autoTodo', '자동처리 후 확인할 일', autoOpen.length, '건', 'warn', 'auto');
+  // v2.33: 착공 후 제출서류 기한(「기준_제출서류」). 시트가 없거나 읽지 못해도 대시보드는 그대로 나온다.
+  if (isGm) {
+    try {
+      const due = refDocDue_(today);
+      add('refLate', '제출서류 기한 지남', due.late, '건', 'late', 'ref');
+      add('refSoon', '제출서류 기한 임박', due.soon, '건', 'warn', 'ref', due.soon ? (due.min === 0 ? '오늘' : 'D-' + due.min) + ' · ' + due.soon + '건' : '');
+    } catch (e) { /* 기준 시트 문제는 기준 자료 화면에서 알린다 */ }
+  }
   const auto = { open: autoOpen.length, items: autoAll.slice(-8).reverse().map(autoPublic_), canDone: isGm };
   // ⑥ 작업물 기록(Claude가 공정표·문서를 고칠 때마다 「작업물기록」 시트에 한 줄씩 남긴다) + 지금 쓰는 공정 기준
   const pd = planData_();
@@ -3760,4 +3780,341 @@ function siteDrawing_(req) {
     try { cache.put(ck, fid, SITE_DOC_TTL); } catch (e) { /* 무시 */ }
   }
   return { ok: true, no: no, seq: seq, title: x.title, code: x.code, scale: x.scale, mime: blob.getContentType() || 'image/jpeg', data: Utilities.base64Encode(blob.getBytes()) };
+}
+
+// ═══════════════ v2.33: 기준 자료 — 제출서류 기한 · 개소별 조회 · 검색 · 설계변경 이력 · 내역·수량 확인 · 안전보건대장 ═══════════════
+// 공무·계약 쪽이 HN28_ERP_DB에 넣은 조회용 시트를 읽는다. 「읽기」 시트는 고치지 않고, 입력 칸으로 정한 열만 쓴다.
+// 열은 머리글 이름으로 찾는다(열 순서가 바뀌어도 된다). 금액 열은 현장소장·공무에게만 보낸다.
+const REF = { DOCS: '기준_제출서류', SITE: '기준_개소', BOQ: '기준_내역서', QTY: '기준_수량산출', LINK: '연결_내역수량', CHG: '설계변경이력',
+  DWG: '기준_도면색인', PUM: '기준_품셈색인', PUMTOC: '기준_품셈목차', HAZ: '기준_안전보건대장' };
+const REF_SOON_DAYS = 14;
+const CHG_STATUS = { DRAFT: '검토(미제출)', SENT: '제출', TALK: '협의 중', OK: '승인', NO: '반려', DROP: '철회' };
+const CHG_NEXT = { '검토(미제출)': ['제출', '철회'], '제출': ['협의 중', '승인', '반려', '철회'], '협의 중': ['승인', '반려', '철회'], '승인': [], '반려': ['검토(미제출)'], '철회': ['검토(미제출)'] };
+const CHG_KINDS = ['수량 증가', '수량 감소', '신규 비목', '공법 변경', '신규 항목'];
+const LINK_VERDICTS = ['이상 없음', '내역 부족', '내역 과다', '산출서 오류', '보류'];
+
+function refTable_(name) {
+  const sh = getDb_().getSheetByName(name);
+  if (!sh) return null;
+  const lr = sh.getLastRow(), lc = sh.getLastColumn();
+  const v = (lr < 1 || lc < 1) ? [[]] : sh.getRange(1, 1, lr, lc).getDisplayValues();
+  const head = v[0].map(function (x) { return String(x).trim(); });
+  return { sh: sh, head: head, rows: v.slice(1), col: function (n) { return head.indexOf(n); },
+    get: function (r, n) { const i = head.indexOf(n); return i < 0 || r[i] === undefined || r[i] === null ? '' : String(r[i]).trim(); } };
+}
+function refMissing_(name) { return fail_('NO_SHEET', '「' + name + '」 시트가 없습니다. 기준 자료 시트를 확인해 주세요.'); }
+function refNum_(v) { const n = Number(String(v === undefined || v === null ? '' : v).replace(/[,\s]/g, '')); return isFinite(n) ? n : 0; }
+function refHasNum_(v) { const t = String(v === undefined || v === null ? '' : v).replace(/[,\s]/g, ''); return t !== '' && isFinite(Number(t)); }
+function refSiteNo_(v) { const m = /\d+/.exec(String(v || '')); return m ? Number(m[0]) : 0; }
+function refMoney_(me) { return me.role === MANAGER_ROLE || me.role === '공무'; }
+function refIsDate_(d) { return validDate_(String(d || '')); }
+function refAddDays_(d, n) { const t = new Date(Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)) + n)); return t.toISOString().slice(0, 10); }
+function refDayDiff_(a, b) { return Math.round((Date.UTC(Number(b.slice(0, 4)), Number(b.slice(5, 7)) - 1, Number(b.slice(8, 10))) - Date.UTC(Number(a.slice(0, 4)), Number(a.slice(5, 7)) - 1, Number(a.slice(8, 10)))) / 86400000); }
+function refKey_(s) { return String(s || '').replace(/\s+/g, '').toLowerCase(); }
+/** 정해 둔 입력 칸만 쓴다. 글자는 글자 서식으로(날짜가 다른 모양으로 바뀌지 않게), 숫자는 숫자로. 머리글이 없으면 쓰지 않고 오류. */
+function refSet_(t, rowIdx, map) {
+  const names = Object.keys(map);
+  for (let i = 0; i < names.length; i++) if (t.col(names[i]) < 0) throw new Error('「' + names[i] + '」 열이 없습니다.');
+  if (rowIdx + 2 > t.sh.getMaxRows()) t.sh.insertRowsAfter(t.sh.getMaxRows(), rowIdx + 2 - t.sh.getMaxRows());
+  names.forEach(function (n) {
+    const cell = t.sh.getRange(rowIdx + 2, t.col(n) + 1), v = map[n];
+    if (typeof v === 'number') cell.setValue(v); else { cell.setNumberFormat('@'); cell.setValue(String(v)); }
+  });
+}
+
+// ── ① 제출서류 기한 ──
+function refDocItems_() {
+  const t = refTable_(REF.DOCS); if (!t) return null;
+  const items = [];
+  t.rows.forEach(function (r, i) {
+    const name = t.get(r, '제출서류'); if (!name) return;
+    items.push({ no: t.get(r, '순서'), group: t.get(r, '구분'), name: name, rule: t.get(r, '제출기한(원본)'), base: t.get(r, '기준'), due: t.get(r, '기한일'), advise: t.get(r, '제출 권장일'),
+      proc: t.get(r, '절차'), note: t.get(r, '비고'), mark: t.get(r, '수기 표시'), done: t.get(r, '제출일(입력)'), _i: i });
+  });
+  return { t: t, items: items };
+}
+/** 대시보드용: 제출일이 비어 있고 기한일이 날짜인 것 중 지난 것과 14일 안에 닥치는 것. */
+function refDocDue_(today) {
+  const d = refDocItems_(); if (!d) return { late: 0, soon: 0, min: null };
+  let late = 0, soon = 0, min = null;
+  const lim = refAddDays_(today, REF_SOON_DAYS);
+  d.items.forEach(function (x) {
+    if (x.done || !refIsDate_(x.due)) return;
+    if (x.due < today) late += 1;
+    else if (x.due <= lim) { soon += 1; const n = refDayDiff_(today, x.due); if (min === null || n < min) min = n; }
+  });
+  return { late: late, soon: soon, min: min };
+}
+function refDocs_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const d = refDocItems_(); if (!d) return refMissing_(REF.DOCS);
+  const today = nowStr_().slice(0, 10);
+  return { ok: true, today: today, soonDays: REF_SOON_DAYS, canEdit: refMoney_(g.s), items: d.items.map(function (x) { const o = {}; for (const k in x) if (k !== '_i') o[k] = x[k]; return o; }) };
+}
+function refDocDone_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s;
+  if (!refMoney_(me)) return fail_('FORBIDDEN', '제출일은 현장소장·공무만 적을 수 있습니다.');
+  const date = cleanText_(req.date, 10), today = nowStr_().slice(0, 10);
+  if (date && (!refIsDate_(date) || date > today)) return fail_('PARAM', '제출일은 오늘까지의 날짜로 적어 주세요.');
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    const d = refDocItems_(); if (!d) return refMissing_(REF.DOCS);
+    const hit = d.items.filter(function (x) { return x.no === String(req.no || ''); })[0];
+    if (!hit) return fail_('NOT_FOUND', '없는 제출서류입니다.');
+    refSet_(d.t, hit._i, { '제출일(입력)': date });
+    audit_(me.id, '제출서류제출일', hit.no + ' ' + hit.name + ' → ' + (date || '지움'));
+    return { ok: true, no: hit.no, done: date };
+  } finally { lock.releaseLock(); }
+}
+
+// ── ② 기준 자료 조회(개소별 내역·수량·도면 쪽, 공종·품셈 검색) ──
+function refBoqRow_(t, r, money) {
+  const o = { id: t.get(r, 'ID'), site: refSiteNo_(t.get(r, '개소')), group: t.get(r, '세부공종'), name: t.get(r, '공종명'), spec: t.get(r, '규격'), qty: t.get(r, '수량'), unit: t.get(r, '단위'), tag: t.get(r, '작업구분'), ho: t.get(r, '일위대가호표') };
+  if (money) { o.price = refNum_(t.get(r, '합계단가')); o.amount = refNum_(t.get(r, '금액')); }
+  return o;
+}
+function refSite_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const money = refMoney_(g.s), no = intOrNull_(req.no);
+  if (no === null || no < 1) return fail_('PARAM', '개소를 선택해 주세요.');
+  const tb = refTable_(REF.BOQ); if (!tb) return refMissing_(REF.BOQ);
+  const out = { ok: true, no: no, money: money, site: null, boq: [], qty: [], dwg: [], sum: null };
+  const ts = refTable_(REF.SITE);
+  if (ts) ts.rows.forEach(function (r) {
+    if (refSiteNo_(ts.get(r, '개소')) !== no) return;
+    out.site = { route: ts.get(r, '노선'), km: ts.get(r, '위치(km)'), work: ts.get(r, '주요공종'), addr: ts.get(r, '주소'), shift: ts.get(r, '설계작업구분'), team: ts.get(r, '시공조'), start: ts.get(r, '공정시작(v5)'), end: ts.get(r, '공정종료(v5)'), p1: ts.get(r, '도면쪽_시작'), p2: ts.get(r, '도면쪽_끝') };
+    if (money) out.site.direct = refNum_(ts.get(r, '직접공사비(계약)'));
+  });
+  const link = {}, tl = refTable_(REF.LINK);
+  if (tl) tl.rows.forEach(function (r) {
+    if (refSiteNo_(tl.get(r, '개소')) !== no) return;
+    link[tl.get(r, '내역ID')] = { qName: tl.get(r, '산출서 공종명'), qSpec: tl.get(r, '산출서 규격'), qQty: tl.get(r, '산출 수량'), diff: tl.get(r, '차이(내역합-산출)'), status: tl.get(r, '상태'), check: tl.get(r, '확인(입력)') };
+  });
+  let sum = 0;
+  tb.rows.forEach(function (r) {
+    if (refSiteNo_(tb.get(r, '개소')) !== no) return;
+    const o = refBoqRow_(tb, r, money); o.link = link[o.id] || null; if (money) sum += o.amount; out.boq.push(o);
+  });
+  if (money) out.sum = sum;
+  const tq = refTable_(REF.QTY);
+  if (tq) tq.rows.forEach(function (r) {
+    if (refSiteNo_(tq.get(r, '개소')) !== no) return;
+    out.qty.push({ kind: tq.get(r, '구분'), group: tq.get(r, '공종 구분'), name: tq.get(r, '공종명'), spec: tq.get(r, '규격'), unit: tq.get(r, '단위'), qty: tq.get(r, '산출 수량'), sheet: tq.get(r, '산출서 시트') });
+  });
+  const td = refTable_(REF.DWG);
+  if (td) td.rows.forEach(function (r) {
+    if (refSiteNo_(td.get(r, '개소')) !== no) return;
+    out.dwg.push({ page: td.get(r, 'PDF쪽'), title: td.get(r, '도면제목'), kind: td.get(r, '종류'), file: td.get(r, '파일'), state: td.get(r, '확인상태') });
+  });
+  return out;
+}
+function refSearch_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const money = refMoney_(g.s), q = refKey_(cleanText_(req.q, 40));
+  if (q.length < 1) return fail_('PARAM', '찾을 말을 적어 주세요.');
+  const MAX = 150;
+  if (String(req.kind) === 'pum') {
+    const out = { ok: true, kind: 'pum', idx: [], toc: [], more: false };
+    const ti = refTable_(REF.PUM);
+    if (ti) ti.rows.forEach(function (r) {
+      if (refKey_(ti.get(r, '조항') + ti.get(r, '제목') + ti.get(r, '요지') + ti.get(r, '이 공사 적용처')).indexOf(q) < 0) return;
+      out.idx.push({ no: ti.get(r, '조항'), title: ti.get(r, '제목'), year: ti.get(r, '판(연도)'), page: ti.get(r, '쪽'), gist: ti.get(r, '요지'), use: ti.get(r, '이 공사 적용처'), note: ti.get(r, '비고') });
+    });
+    const tt = refTable_(REF.PUMTOC);
+    if (tt) tt.rows.forEach(function (r) {
+      if (refKey_(tt.get(r, '조항') + tt.get(r, '제목')).indexOf(q) < 0) return;
+      if (out.toc.length >= MAX) { out.more = true; return; }
+      out.toc.push({ part: tt.get(r, '부문'), chap: tt.get(r, '장'), no: tt.get(r, '조항'), title: tt.get(r, '제목'), page: tt.get(r, '쪽'), year: tt.get(r, '판(연도)') });
+    });
+    return out;
+  }
+  const tb = refTable_(REF.BOQ); if (!tb) return refMissing_(REF.BOQ);
+  const out = { ok: true, kind: 'boq', money: money, items: [], more: false };
+  tb.rows.forEach(function (r) {
+    if (refKey_(tb.get(r, '공종명') + tb.get(r, '규격') + tb.get(r, '세부공종')).indexOf(q) < 0) return;
+    if (out.items.length >= MAX) { out.more = true; return; }
+    out.items.push(refBoqRow_(tb, r, money));
+  });
+  return out;
+}
+
+// ── ③ 설계변경 이력 ──
+function chgRows_() {
+  const t = refTable_(REF.CHG); if (!t) return null;
+  const items = [];
+  t.rows.forEach(function (r, i) {
+    const id = t.get(r, '변경ID'); if (!id) return;
+    items.push({ id: id, status: t.get(r, '상태') || CHG_STATUS.DRAFT, site: t.get(r, '개소'), boqId: t.get(r, '내역ID'), name: t.get(r, '공종명'), spec: t.get(r, '규격'), unit: t.get(r, '단위'), kind: t.get(r, '구분'),
+      before: t.get(r, '변경 전 수량'), after: t.get(r, '변경 후 수량'), delta: t.get(r, '증감 수량'), price: t.get(r, '적용 단가'), priceNote: t.get(r, '단가 근거'), amount: t.get(r, '증감 직접공사비'),
+      why: t.get(r, '사유'), basis: t.get(r, '근거 문서'), docNo: t.get(r, '제출 문서번호'), sentAt: t.get(r, '제출일'), okAt: t.get(r, '승인일'), note: t.get(r, '비고'), _i: i });
+  });
+  return { t: t, items: items };
+}
+function chgPublic_(x, money) {
+  const o = {}; for (const k in x) if (k !== '_i') o[k] = x[k];
+  o.next = CHG_NEXT[x.status] || [];
+  if (!money) { delete o.price; delete o.priceNote; delete o.amount; }
+  return o;
+}
+function chgList_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const money = refMoney_(g.s), d = chgRows_(); if (!d) return refMissing_(REF.CHG);
+  const out = { ok: true, money: money, canEdit: money, kinds: CHG_KINDS, statuses: Object.keys(CHG_NEXT), items: d.items.map(function (x) { return chgPublic_(x, money); }), today: nowStr_().slice(0, 10) };
+  if (money) {
+    const sums = {}; out.statuses.forEach(function (s) { sums[s] = { n: 0, amount: 0 }; });
+    d.items.forEach(function (x) { const s = sums[x.status] || (sums[x.status] = { n: 0, amount: 0 }); s.n += 1; s.amount += refNum_(x.amount); });
+    out.sums = sums;
+  }
+  return out;
+}
+function chgSave_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s;
+  if (!refMoney_(me)) return fail_('FORBIDDEN', '설계변경 건은 현장소장·공무만 적을 수 있습니다.');
+  const v = { name: cleanText_(req.name, 60), spec: cleanText_(req.spec, 100), unit: cleanText_(req.unit, 10), kind: String(req.kind || ''), site: cleanText_(req.site, 20), boqId: cleanText_(req.boqId, 10).toUpperCase(),
+    priceNote: cleanText_(req.priceNote, 100), why: cleanText_(req.why, 200), basis: cleanText_(req.basis, 200), note: cleanText_(req.note, 200) };
+  if (v.name.length < 2) return fail_('PARAM', '공종명을 적어 주세요.');
+  if (CHG_KINDS.indexOf(v.kind) < 0) return fail_('PARAM', '구분을 골라 주세요.');
+  if (v.why.length < 2) return fail_('PARAM', '사유를 적어 주세요.');
+  if (v.boqId && !/^N\d{4}$/.test(v.boqId)) return fail_('PARAM', '내역ID는 N0001 모양입니다. 신규 비목이면 비워 두세요.');
+  if (/^\d{1,2}$/.test(v.site)) v.site = v.site + '번';
+  const numOrBlank = function (x, name, allowNeg) {
+    const t = String(x === undefined || x === null ? '' : x).replace(/[,\s]/g, '');
+    if (t === '') return '';
+    const n = Number(t);
+    if (!isFinite(n) || (!allowNeg && n < 0) || Math.abs(n) > 1e11) throw new Error(name + '은(는) 숫자로 적어 주세요.');
+    return n;
+  };
+  let before, after, price, amount;
+  try { before = numOrBlank(req.before, '변경 전 수량'); after = numOrBlank(req.after, '변경 후 수량'); price = numOrBlank(req.price, '적용 단가'); amount = numOrBlank(req.amount, '증감 직접공사비', true); }
+  catch (e) { return fail_('PARAM', e.message); }
+  let delta = '';
+  if (after !== '') delta = Math.round((after - (before === '' ? 0 : before)) * 1000) / 1000;
+  if (amount === '' && delta !== '' && price !== '') amount = Math.round(delta * price);
+  if (amount !== '') amount = Math.round(amount);
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    const d = chgRows_(); if (!d) return refMissing_(REF.CHG);
+    const t = d.t;
+    const cells = { '개소': v.site, '내역ID': v.boqId, '공종명': v.name, '규격': v.spec, '단위': v.unit, '구분': v.kind, '변경 전 수량': before, '변경 후 수량': after, '증감 수량': delta,
+      '적용 단가': price, '단가 근거': v.priceNote, '증감 직접공사비': amount, '사유': v.why, '근거 문서': v.basis, '비고': v.note };
+    let rowIdx, id;
+    if (req.id) {
+      const hit = d.items.filter(function (x) { return x.id === String(req.id); })[0];
+      if (!hit) return fail_('NOT_FOUND', '없는 설계변경 건입니다.');
+      if (hit.status !== CHG_STATUS.DRAFT) return fail_('STATE', '제출한 뒤에는 내용을 고칠 수 없습니다. 「검토(미제출)」일 때만 고칩니다.');
+      rowIdx = hit._i; id = hit.id;
+    } else {
+      let max = 0; d.items.forEach(function (x) { const m = /^C(\d+)$/.exec(x.id); if (m) max = Math.max(max, Number(m[1])); });
+      id = 'C' + pad_(max + 1, 3); rowIdx = t.sh.getLastRow() - 1; // 맨 아래 다음 줄
+      cells['변경ID'] = id; cells['상태'] = CHG_STATUS.DRAFT;
+    }
+    refSet_(t, rowIdx, cells);
+    audit_(me.id, req.id ? '설계변경수정' : '설계변경추가', id + ' ' + v.name);
+    const again = chgRows_().items.filter(function (x) { return x.id === id; })[0];
+    return { ok: true, item: chgPublic_(again, true) };
+  } finally { lock.releaseLock(); }
+}
+function chgStatus_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s;
+  if (!refMoney_(me)) return fail_('FORBIDDEN', '상태는 현장소장·공무만 바꿀 수 있습니다.');
+  const to = String(req.to || ''), today = nowStr_().slice(0, 10);
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    const d = chgRows_(); if (!d) return refMissing_(REF.CHG);
+    const hit = d.items.filter(function (x) { return x.id === String(req.id || ''); })[0];
+    if (!hit) return fail_('NOT_FOUND', '없는 설계변경 건입니다.');
+    if ((CHG_NEXT[hit.status] || []).indexOf(to) < 0) return fail_('STATE', '「' + hit.status + '」에서 「' + to + '」(으)로는 바꿀 수 없습니다.');
+    const cells = { '상태': to }, date = cleanText_(req.date, 10), reason = cleanText_(req.reason, 100);
+    if (to === CHG_STATUS.SENT) {
+      const docNo = cleanText_(req.docNo, 40);
+      if (docNo.length < 2) return fail_('PARAM', '제출 문서번호를 적어 주세요.');
+      if (!refIsDate_(date) || date > today) return fail_('PARAM', '제출일을 오늘까지의 날짜로 적어 주세요.');
+      cells['제출 문서번호'] = docNo; cells['제출일'] = date;
+    } else if (to === CHG_STATUS.OK) {
+      if (!refIsDate_(date) || date > today) return fail_('PARAM', '승인일을 오늘까지의 날짜로 적어 주세요.');
+      cells['승인일'] = date;
+    } else if (to === CHG_STATUS.NO || to === CHG_STATUS.DROP || to === CHG_STATUS.DRAFT) {
+      if (reason.length < 2) return fail_('PARAM', '사유를 적어 주세요.');
+      cells['비고'] = (hit.note ? hit.note + ' / ' : '') + '[' + (to === CHG_STATUS.DRAFT ? '다시 검토' : to) + ' ' + today + '] ' + reason;
+      if (to === CHG_STATUS.DRAFT) { cells['제출 문서번호'] = ''; cells['제출일'] = ''; cells['승인일'] = ''; }
+    }
+    refSet_(d.t, hit._i, cells);
+    audit_(me.id, '설계변경상태', hit.id + ' ' + hit.status + ' → ' + to);
+    const again = chgRows_().items.filter(function (x) { return x.id === hit.id; })[0];
+    return { ok: true, item: chgPublic_(again, true) };
+  } finally { lock.releaseLock(); }
+}
+
+// ── ④ 내역·수량 확인(연결_내역수량의 일치하지 않는 줄) ──
+function linkRows_() {
+  const t = refTable_(REF.LINK); if (!t) return null;
+  const items = [];
+  t.rows.forEach(function (r, i) {
+    const id = t.get(r, '내역ID'), st = t.get(r, '상태'); if (!id || st.indexOf('일치') === 0) return;
+    items.push({ id: id, site: refSiteNo_(t.get(r, '개소')), name: t.get(r, '내역 공종명'), spec: t.get(r, '내역 규격'), qty: t.get(r, '내역 수량'), unit: t.get(r, '단위'), qName: t.get(r, '산출서 공종명'), qSpec: t.get(r, '산출서 규격'),
+      qQty: t.get(r, '산출 수량'), bundle: t.get(r, '같은 산출 항목에 묶인 내역 수량 합'), diff: t.get(r, '차이(내역합-산출)'), score: t.get(r, '이름 일치도'), status: st, rows: t.get(r, '묶인 내역 행 수'), check: t.get(r, '확인(입력)'), _i: i });
+  });
+  return { t: t, items: items };
+}
+function linkList_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const d = linkRows_(); if (!d) return refMissing_(REF.LINK);
+  return { ok: true, canEdit: refMoney_(g.s), verdicts: LINK_VERDICTS, items: d.items.map(function (x) { const o = {}; for (const k in x) if (k !== '_i') o[k] = x[k]; return o; }) };
+}
+function linkConfirm_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s;
+  if (!refMoney_(me)) return fail_('FORBIDDEN', '확인은 현장소장·공무만 적을 수 있습니다.');
+  const verdict = String(req.verdict || ''), memo = cleanText_(req.memo, 100);
+  if (verdict && LINK_VERDICTS.indexOf(verdict) < 0) return fail_('PARAM', '확인 결과를 골라 주세요.');
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    const d = linkRows_(); if (!d) return refMissing_(REF.LINK);
+    const hit = d.items.filter(function (x) { return x.id === String(req.id || ''); })[0];
+    if (!hit) return fail_('NOT_FOUND', '확인 대상이 아닌 줄입니다.');
+    const text = verdict ? verdict + (memo ? ' · ' + memo : '') + ' (' + me.name + ' ' + nowStr_().slice(0, 10) + ')' : '';
+    refSet_(d.t, hit._i, { '확인(입력)': text });
+    audit_(me.id, '내역수량확인', hit.id + ' → ' + (verdict || '지움'));
+    return { ok: true, id: hit.id, check: text };
+  } finally { lock.releaseLock(); }
+}
+
+// ── ⑤ 안전보건대장 이행 확인 ──
+function hazRows_() {
+  const t = refTable_(REF.HAZ); if (!t) return null;
+  const items = [];
+  t.rows.forEach(function (r, i) {
+    const id = t.get(r, 'ID'); if (!id) return;
+    items.push({ id: id, field: t.get(r, '분야'), type: t.get(r, '유형'), risk: t.get(r, '유해·위험요인'), design: t.get(r, '설계 위험성 감소대책'), plan: t.get(r, '시공자 이행계획'), note: t.get(r, '비고'),
+      date: t.get(r, '이행 확인일(입력)'), who: t.get(r, '확인자(입력)'), action: t.get(r, '조치 내용(입력)'), _i: i });
+  });
+  return { t: t, items: items };
+}
+function hazList_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const d = hazRows_(); if (!d) return refMissing_(REF.HAZ);
+  return { ok: true, today: nowStr_().slice(0, 10), me: g.s.name, items: d.items.map(function (x) { const o = {}; for (const k in x) if (k !== '_i') o[k] = x[k]; return o; }) };
+}
+function hazSave_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s, today = nowStr_().slice(0, 10);
+  const date = cleanText_(req.date, 10), action = cleanText_(req.text, 300); // 요청의 action은 요청 종류라서 조치 내용은 text로 받는다
+  let who = cleanText_(req.who, 20);
+  if (date) {
+    if (!refIsDate_(date) || date > today) return fail_('PARAM', '이행 확인일은 오늘까지의 날짜로 적어 주세요.');
+    if (action.length < 2) return fail_('PARAM', '조치 내용을 적어 주세요.');
+    if (!who) who = me.name;
+  } else if (action || who) return fail_('PARAM', '이행 확인일을 적어 주세요.');
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    const d = hazRows_(); if (!d) return refMissing_(REF.HAZ);
+    const hit = d.items.filter(function (x) { return x.id === String(req.id || ''); })[0];
+    if (!hit) return fail_('NOT_FOUND', '없는 항목입니다.');
+    refSet_(d.t, hit._i, { '이행 확인일(입력)': date, '확인자(입력)': who, '조치 내용(입력)': action });
+    audit_(me.id, '안전보건이행확인', hit.id + ' → ' + (date || '지움'));
+    return { ok: true, id: hit.id, date: date, who: who, action: action };
+  } finally { lock.releaseLock(); }
 }
