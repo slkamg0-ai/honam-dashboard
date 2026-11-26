@@ -6,6 +6,7 @@
   var E = window.ERP2; if (!E) return;
   var $ = E.$, el = E.el;
   var R = null, busy = false, seq = 0, got = null, filter = 'mine';
+  var TPL = null; // 한글 공문 양식(서버에서 한 번 받아 둔다)
 
   function msg(t, info) { var m = $('nMsg'); m.className = 'msg' + (info ? ' info' : ''); m.textContent = t || ''; }
   function btn(text, cls, fn) { var b = el('button', cls || '', text); b.type = 'button'; b.onclick = fn; return b; }
@@ -50,8 +51,9 @@
     g.appendChild(el('div', 'ngl', again ? '방금 받은 번호입니다 (새로 내지 않았습니다)' : '받은 문서번호'));
     g.appendChild(el('div', 'ngn', got.docNo));
     g.appendChild(el('div', 'ngt', got.title + (got.party ? ' · 수신 ' + got.party : '')));
-    var b = btn('번호 복사', 'pri', function () { copy(got.docNo, b); }); b.style.marginTop = '10px'; g.appendChild(b);
-    g.appendChild(el('div', 'desc', '한글 공문의 문서번호 칸에 붙여 넣으세요. CPMS에 올려 보낸 뒤 아래 목록에서 CPMS 번호와 발송일을 적어 주세요.'));
+    var hb = btn('한글 공문 받기 (번호·제목이 들어간 양식)', 'pri', function () { hwp(got, hb); }); hb.style.marginTop = '10px'; g.appendChild(hb);
+    var b = btn('번호 복사', '', function () { copy(got.docNo, b); }); b.style.width = '100%'; b.style.marginTop = '8px'; g.appendChild(b);
+    g.appendChild(el('div', 'desc', '「한글 공문 받기」를 누르면 문서번호·시행일자·수신·제목이 채워진 대외 공문 양식(hwpx)이 내려받아집니다. 본문을 쓰고 CPMS에 올려 보낸 뒤, 아래 목록에서 CPMS 번호와 발송일을 적어 주세요.'));
     copy(got.docNo, b, true);
   }
   function copy(text, b, quiet) {
@@ -61,6 +63,29 @@
       catch (e) { if (!quiet) msg('복사하지 못했습니다. 번호를 길게 눌러 복사해 주세요.'); }
     };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+  }
+
+  // ── 한글 공문 양식에 번호·시행일자·수신·제목을 넣어 내려받기 ──
+  function b64bytes(s) { var bin = atob(s), u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+  function fileName(x) { return (x.docNo + '_' + x.title).replace(/[\\/:*?"<>|~\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) + '.hwpx'; }
+  function hwp(x, b) {
+    if (busy) return;
+    if (!E.hwpx) { msg('한글 파일을 만드는 기능을 불러오지 못했습니다. 화면을 새로 고쳐 주세요.'); return; }
+    busy = true; var old = b.textContent; b.disabled = true; b.textContent = '만드는 중…';
+    var done = function (text, ok) { busy = false; b.disabled = false; b.textContent = old; msg(text, ok); };
+    var need = TPL ? Promise.resolve(TPL) : E.api('docNoTemplate', {}, 40000).then(function (r) { if (r && r.ok) TPL = { bytes: b64bytes(r.data), marks: r.marks }; return r && r.ok ? TPL : r; });
+    need.then(function (t) {
+      if (!t || !t.bytes) { if (E.authLost(t)) return; done(t && t.error === 'UNKNOWN_ACTION' ? '서버를 v2.36으로 배포하면 한글 공문을 받을 수 있습니다.' : (t && t.message) || '양식을 받지 못했습니다.'); return; }
+      var d = String(x.date || '').split('-'), m = t.marks, edits = [{ find: m.no, put: '문서번호 : ' + x.docNo }];
+      if (d.length === 3) edits.push({ find: m.date, put: '시행일자 : ' + d[0] + '년 ' + d[1] + '월 ' + d[2] + '일' });
+      if (x.party) edits.push({ find: m.party, put: ' : ' + x.party });
+      edits.push({ find: m.title, put: x.title });
+      return E.hwpx.fill(t.bytes, edits).then(function (r) {
+        var url = URL.createObjectURL(new Blob([r.bytes], { type: 'application/haansofthwpx' })), a = document.createElement('a');
+        a.href = url; a.download = fileName(x); document.body.appendChild(a); a.click(); document.body.removeChild(a); setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+        done(r.miss.length ? '한글 공문을 내려받았습니다. 양식에서 찾지 못한 칸이 ' + r.miss.length + '곳 있어 그 칸은 직접 적어 주세요.' : x.docNo + ' 한글 공문을 내려받았습니다. 본문과 붙임을 적어 주세요.', !r.miss.length);
+      });
+    }).catch(function (e) { done((e && e.message) || '한글 파일을 만들지 못했습니다.'); });
   }
 
   // ── 대장 ──
@@ -86,6 +111,7 @@
     if (x.canSend || x.canVoid) {
       var row = el('div', 'rrow');
       row.appendChild(btn('번호 복사', 'sm', function () { var b = this; copy(x.docNo, b); }));
+      if (x.status !== '결번') row.appendChild(btn('한글 공문', 'sm', function () { hwp(x, this); }));
       if (x.canSend) row.appendChild(btn(x.status === '발송' ? '발송 기록 고치기' : '발송 기록', 'sm' + (x.status === '발송' ? '' : ' ok'), function () { sendBox(box, x); }));
       if (x.canVoid) row.appendChild(btn('결번', 'sm', function () { voidBox(box, x); }));
       c.appendChild(row);

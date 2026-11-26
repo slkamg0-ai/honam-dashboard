@@ -1,5 +1,6 @@
 /**
  * HN28 현장 ERP v2 — 서버 (Apps Script)  1단계 로그인·직원 관리 / 2단계 경비 입력·결재·문서번호·영수증 / 3단계 월 마감·누락분 / 4단계 작업일보
+ *  v2.36: 공문 번호를 받으면 번호·시행일자·수신·제목이 들어간 한글(hwpx) 대외 공문 양식을 내려받는다(docNoTemplate — 양식은 드라이브에서 읽어 로그인한 직원에게만 보냄, 글자 넣기는 화면 hwpx.js)
  *  v2.35: 「공문 번호 받기」 — 한글로 따로 쓰는 대외 공문의 번호만 순서대로 발급(takeDocNo), CPMS 번호·발송일 기록(sentDocNo), 공문 대장(listDocNo). 문서 시트 맨 뒤 「번호만발급」「CPMS번호」「발송일」 열
  *  v2.34: 「작업계획·일정」 — 주간계획 시트를 그대로 쓰는 계획 화면(listPlan), 여러 줄 한 번에·고치기·갑자기 생긴 일정(「긴급」 열). 소장 작업일지는 메뉴에서 뺌(자료·서버 기능은 그대로)
  *  v2.33: 기준 자료 — 제출서류 기한 알림(대시보드)·개소별 내역/수량/도면 쪽 조회·공종/품셈 검색·설계변경 이력·내역·수량 확인·안전보건대장 이행 확인. 기준 시트는 읽기만, 입력 칸만 쓴다
@@ -85,7 +86,7 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.35' }; }
+function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.36' }; }
 
 function route_(req) {
   const t0 = Date.now();
@@ -153,6 +154,7 @@ function route_(req) {
       case 'listDocNo': out = listDocNo_(req); break;
       case 'takeDocNo': out = takeDocNo_(req); break;
       case 'sentDocNo': out = sentDocNo_(req); break;
+      case 'docNoTemplate': out = docNoTemplate_(req); break;
       case 'saveTask': out = saveTask_(req); break;
       case 'doneTask': out = doneTask_(req); break;
       case 'reopenTask': out = reopenTask_(req); break;
@@ -4239,5 +4241,21 @@ function sentDocNo_(req) {
     return { ok: true, item: docNoRow_(o, me) };
   } finally {
     lock.releaseLock();
+  }
+}
+
+// ── v2.36: 번호가 들어간 한글 공문 양식 ──
+// 대외 제출 공문 양식(호남-공문-2026-004 양식에서 내용만 비운 것). 회사 주소·대표자·직인 그림이 들어 있어 공개 저장소에 두지 않고 드라이브에서 읽는다.
+const DOCNO_TEMPLATE_ID = '1_-Bd7IkspAOyG0AOQBvWZmCwU-Z1_SEu'; // _템플릿·자동화\동우_공문양식_v2(대외제출용).hwpx
+// 양식 안에서 바꿔 넣을 자리(양식에 딱 한 번 나오는 글자). 양식을 바꾸면 여기도 맞춘다.
+const DOCNO_MARKS = { no: '문서번호 : 호남-공문-2026-', date: '시행일자 : 2026년 11월    일', party: ' : 책임건설사업관리기술인', title: 'ㅇㅇㅇ 제출의 건.' };
+function docNoTemplate_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  try {
+    const f = DriveApp.getFileById(DOCNO_TEMPLATE_ID), bytes = f.getBlob().getBytes();
+    if (!bytes.length || bytes.length > 1500000) return fail_('DRIVE', '공문 양식 파일의 크기가 맞지 않습니다.');
+    return { ok: true, name: f.getName(), size: bytes.length, data: Utilities.base64Encode(bytes), marks: DOCNO_MARKS };
+  } catch (e) {
+    return fail_('DRIVE', '공문 양식 파일을 읽지 못했습니다. 드라이브 _템플릿·자동화 폴더의 「동우_공문양식_v2(대외제출용).hwpx」를 확인해 주세요.');
   }
 }
