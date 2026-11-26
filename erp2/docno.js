@@ -15,7 +15,7 @@
   function open() { E.showView('vNo'); window.scrollTo(0, 0); got = null; $('nGot').classList.add('hide'); load(); }
   $('tileNo').onclick = open;
   $('nBack').onclick = function () { E.showView('vHome'); };
-  E.onLeave.push(function () { R = null; got = null; busy = false; seq++; filter = 'mine'; $('nList').textContent = ''; $('nGot').classList.add('hide'); $('nTitle').value = ''; $('nParty').value = ''; });
+  E.onLeave.push(function () { R = null; got = null; busy = false; seq++; filter = 'mine'; $('nList').textContent = ''; $('nGot').classList.add('hide'); $('nTitle').value = ''; $('nParty').value = ''; $('nAttach').value = ''; });
   E.openItem = E.openItem || {}; E.openItem.docno = open;
 
   function load(note) {
@@ -34,14 +34,15 @@
   // ── 번호 받기 ──
   $('nTake').onclick = function () {
     if (busy || !R) return;
-    var title = $('nTitle').value.trim(), party = $('nParty').value.trim();
+    var title = $('nTitle').value.trim(), party = $('nParty').value.trim(), attach = attLines($('nAttach').value);
+    if (attach.length > 10) { msg('붙임은 10건까지 적을 수 있습니다.'); return; }
     if (title.length < 2) { msg('공문 제목을 적어 주세요.'); $('nTitle').focus(); return; }
     busy = true; $('nTake').disabled = true; msg('번호를 받는 중…', true);
-    E.api('takeDocNo', { title: title, party: party }, 30000).then(function (r) {
+    E.api('takeDocNo', { title: title, party: party, attach: attach }, 30000).then(function (r) {
       busy = false; $('nTake').disabled = false;
       if (E.authLost(r)) return;
       if (!r || !r.ok) { msg((r && r.message) || '번호를 받지 못했습니다.'); return; }
-      got = r.item; $('nTitle').value = ''; $('nParty').value = '';
+      got = r.item; $('nTitle').value = ''; $('nParty').value = ''; $('nAttach').value = '';
       showGot(r.again); load(' ');
     });
   };
@@ -51,6 +52,7 @@
     g.appendChild(el('div', 'ngl', again ? '방금 받은 번호입니다 (새로 내지 않았습니다)' : '받은 문서번호'));
     g.appendChild(el('div', 'ngn', got.docNo));
     g.appendChild(el('div', 'ngt', got.title + (got.party ? ' · 수신 ' + got.party : '')));
+    if (got.attach && got.attach.length) g.appendChild(el('div', 'ngt', '붙임 ' + got.attach.length + '건: ' + got.attach.join(' / ')));
     var hb = btn('한글 공문 받기 (번호·제목이 들어간 양식)', 'pri', function () { hwp(got, hb); }); hb.style.marginTop = '10px'; g.appendChild(hb);
     var b = btn('번호 복사', '', function () { copy(got.docNo, b); }); b.style.width = '100%'; b.style.marginTop = '8px'; g.appendChild(b);
     g.appendChild(el('div', 'desc', '「한글 공문 받기」를 누르면 문서번호·시행일자·수신·제목이 채워진 대외 공문 양식(hwpx)이 내려받아집니다. 본문을 쓰고 CPMS에 올려 보낸 뒤, 아래 목록에서 CPMS 번호와 발송일을 적어 주세요.'));
@@ -63,6 +65,39 @@
       catch (e) { if (!quiet) msg('복사하지 못했습니다. 번호를 길게 눌러 복사해 주세요.'); }
     };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+  }
+
+  // ── 붙임(첨부 자료 제목) ──
+  function attLines(text) { return String(text || '').split(/\n/).map(function (t) { return t.trim(); }).filter(Boolean); }
+  /** 파일 이름에서 붙임 제목을 뽑는다: 확장자, 앞의 「붙임01_」, 뒤의 「_v3_2026-11-19」를 뗀다. */
+  function attName(name) {
+    var t = String(name).replace(/\.[A-Za-z0-9]{1,6}$/, '').replace(/^\s*(붙임|첨부)\s*\d*\s*[._\-)\s]*/, '').replace(/_v\d+(_\d{4}-\d{2}-\d{2})?$/i, '').replace(/_\d{4}-\d{2}-\d{2}$/, '').replace(/_/g, ' ').trim();
+    return t || String(name);
+  }
+  /** 공문의 붙임 줄: 1건이면 한 줄, 여러 건이면 번호를 붙여 줄마다. 마지막 줄에 「끝.」 */
+  function attText(list) {
+    var one = function (t) { return /\d+\s*(부|매|식|권|장)\.?$/.test(t) ? t.replace(/\.?$/, '.') : t + ' 1부.'; };
+    if (list.length === 1) return ['◆ 붙임 : ' + one(list[0]) + '  끝.'];
+    return list.map(function (t, k) { return (k === 0 ? '◆ 붙임 : ' : '          ') + (k + 1) + '. ' + one(t) + (k === list.length - 1 ? '  끝.' : ''); });
+  }
+  $('nAttachPick').onclick = function () { $('nAttachFiles').click(); };
+  $('nAttachFiles').onchange = function () {
+    var names = Array.prototype.map.call($('nAttachFiles').files || [], function (f) { return attName(f.name); }); $('nAttachFiles').value = '';
+    if (!names.length) return;
+    var cur = attLines($('nAttach').value); names.forEach(function (n) { if (cur.indexOf(n) < 0) cur.push(n); });
+    $('nAttach').value = cur.join('\n'); $('nAttach').rows = Math.max(2, Math.min(8, cur.length));
+  };
+  function attBox(box, x) {
+    box.textContent = ''; var w = el('div', 'rask');
+    w.appendChild(el('label', '', '붙임 (첨부 자료 제목 · 한 줄에 하나)'));
+    var t = document.createElement('textarea'); t.rows = Math.max(2, Math.min(8, (x.attach || []).length + 1)); t.maxLength = 900; t.value = (x.attach || []).join('\n'); w.appendChild(t);
+    var f = document.createElement('input'); f.type = 'file'; f.multiple = true; f.className = 'hide'; w.appendChild(f);
+    f.onchange = function () { var cur = attLines(t.value); Array.prototype.forEach.call(f.files || [], function (q) { var n = attName(q.name); if (cur.indexOf(n) < 0) cur.push(n); }); f.value = ''; t.value = cur.join('\n'); };
+    var row = el('div', 'rrow');
+    row.appendChild(btn('첨부 파일에서 제목 가져오기', 'sm', function () { f.click(); }));
+    row.appendChild(btn('취소', 'sm', function () { box.textContent = ''; }));
+    row.appendChild(btn('저장', 'sm ok', function () { var list = attLines(t.value); if (list.length > 10) { msg('붙임은 10건까지 적을 수 있습니다.'); return; } act('setDocNoAttach', { id: x.id, attach: list }, x.docNo + ' 붙임을 저장했습니다. 「한글 공문」을 다시 받으면 반영됩니다.'); }));
+    w.appendChild(row); box.appendChild(w); t.focus();
   }
 
   // ── 한글 공문 양식에 번호·시행일자·수신·제목을 넣어 내려받기 ──
@@ -80,6 +115,7 @@
       if (d.length === 3) edits.push({ find: m.date, put: '시행일자 : ' + d[0] + '년 ' + d[1] + '월 ' + d[2] + '일' });
       if (x.party) edits.push({ find: m.party, put: ' : ' + x.party });
       edits.push({ find: m.title, put: x.title });
+      if (m.attach && x.attach && x.attach.length) edits.push({ find: m.attach, lines: attText(x.attach) });
       t.fixed.forEach(function (f) { edits.push({ find: f.find, put: f.put }); }); // 발신 명의처럼 늘 바꿔 넣는 글자
       return E.hwpx.fill(t.bytes, edits).then(function (r) {
         var url = URL.createObjectURL(new Blob([r.bytes], { type: 'application/haansofthwpx' })), a = document.createElement('a');
@@ -108,12 +144,14 @@
     var r2 = el('div', 'r2'); r2.appendChild(el('span', 'st ' + (ST_CLS[x.status] || 'st-작성중'), ST_LABEL[x.status] || x.status));
     r2.appendChild(document.createTextNode(' ' + [x.party ? '수신 ' + x.party : '', x.author, x.ext ? '' : 'ERP에서 작성', x.sentAt ? '발송 ' + x.sentAt : '', x.cpmsNo ? 'CPMS ' + x.cpmsNo : '', x.reason ? '결번 사유: ' + x.reason : ''].filter(Boolean).join(' · ')));
     c.appendChild(r2);
+    if (x.attach && x.attach.length) c.appendChild(el('div', 'r2', '붙임: ' + x.attach.join(' / ')));
     var box = el('div');
     if (x.canSend || x.canVoid) {
       var row = el('div', 'rrow');
       row.appendChild(btn('번호 복사', 'sm', function () { var b = this; copy(x.docNo, b); }));
       if (x.status !== '결번') row.appendChild(btn('한글 공문', 'sm', function () { hwp(x, this); }));
       if (x.canSend) row.appendChild(btn(x.status === '발송' ? '발송 기록 고치기' : '발송 기록', 'sm' + (x.status === '발송' ? '' : ' ok'), function () { sendBox(box, x); }));
+      if (x.canSend) row.appendChild(btn(x.attach && x.attach.length ? '붙임 고치기' : '붙임 적기', 'sm', function () { attBox(box, x); }));
       if (x.canVoid) row.appendChild(btn('결번', 'sm', function () { voidBox(box, x); }));
       c.appendChild(row);
     }

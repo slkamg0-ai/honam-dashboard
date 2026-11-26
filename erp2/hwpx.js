@@ -55,6 +55,18 @@
     edits.forEach(function (e) {
       var f = esc(e.find), first = xml.indexOf(f);
       if (first < 0 || xml.indexOf(f, first + f.length) >= 0) { miss.push(e.find); return; }
+      if (e.lines && e.lines.length > 1) {
+        // 여러 줄: 이 글자가 든 문단을 통째로 줄 수만큼 복사해 줄마다 글자를 넣는다(문단 모양·글자 모양은 그대로)
+        var p0 = xml.lastIndexOf('<hp:p ', first), p1 = xml.indexOf('</hp:p>', first);
+        if (p0 >= 0 && p1 > 0) {
+          var para = xml.slice(p0, p1 + 7).replace(/<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/g, '').replace(/<hp:linesegarray[^>]*\/>/g, '');
+          if (para.indexOf('<hp:p ', 1) < 0 && para.split(f).length === 2) {
+            xml = xml.slice(0, p0) + e.lines.map(function (l) { return para.split(f).join(esc(l)); }).join('') + xml.slice(p1 + 7);
+            return;
+          }
+        }
+        e = { find: e.find, put: e.lines.join(' ') }; // 문단이 단순하지 않으면 한 줄로 잇는다
+      } else if (e.lines) e = { find: e.find, put: e.lines[0] || '' };
       var put = esc(e.put);
       xml = xml.slice(0, first) + put + xml.slice(first + f.length);
       // 이 글자가 든 문단의 줄 배치 정보를 지운다(문단 끝 </hp:p> 앞에 있다)

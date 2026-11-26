@@ -1,5 +1,6 @@
 /**
  * HN28 현장 ERP v2 — 서버 (Apps Script)  1단계 로그인·직원 관리 / 2단계 경비 입력·결재·문서번호·영수증 / 3단계 월 마감·누락분 / 4단계 작업일보
+ *  v2.38: 공문 번호 받기에 붙임(첨부 자료 제목) 칸 — 받은 한글 공문의 붙임 줄에 제목이 적힌다(setDocNoAttach로 나중에 고침). 홈 「업무 메뉴」를 맨 위로
  *  v2.37: 한글 공문 양식의 맨 아래 발신 명의를 「대표이사 박해림」에서 「현장대리인 임석인」으로 바꿔 넣는다(DOCNO_FIXED — 양식 파일은 그대로 둔다)
  *  v2.36: 공문 번호를 받으면 번호·시행일자·수신·제목이 들어간 한글(hwpx) 대외 공문 양식을 내려받는다(docNoTemplate — 양식은 드라이브에서 읽어 로그인한 직원에게만 보냄, 글자 넣기는 화면 hwpx.js)
  *  v2.35: 「공문 번호 받기」 — 한글로 따로 쓰는 대외 공문의 번호만 순서대로 발급(takeDocNo), CPMS 번호·발송일 기록(sentDocNo), 공문 대장(listDocNo). 문서 시트 맨 뒤 「번호만발급」「CPMS번호」「발송일」 열
@@ -87,7 +88,7 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.37' }; }
+function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.38' }; }
 
 function route_(req) {
   const t0 = Date.now();
@@ -156,6 +157,7 @@ function route_(req) {
       case 'takeDocNo': out = takeDocNo_(req); break;
       case 'sentDocNo': out = sentDocNo_(req); break;
       case 'docNoTemplate': out = docNoTemplate_(req); break;
+      case 'setDocNoAttach': out = setDocNoAttach_(req); break;
       case 'saveTask': out = saveTask_(req); break;
       case 'doneTask': out = doneTask_(req); break;
       case 'reopenTask': out = reopenTask_(req); break;
@@ -4183,7 +4185,7 @@ function hazSave_(req) {
 const DOCNO_REMIND_DAYS = 3;   // 번호를 받고 이만큼 지나도 발송 기록이 없으면 받은 사람의 「오늘 처리할 일」에 띄운다
 const DOCNO_DUP_MIN = 3;       // 같은 사람이 같은 제목으로 이 시간(분) 안에 다시 누르면 새 번호를 내지 않고 방금 번호를 돌려준다
 function docNoRow_(o, me) {
-  return { id: o.id, docNo: o.docNo, date: o.date, title: o.title, party: o.party, status: o.status, author: o.author, ext: o.ext === 'Y', cpmsNo: o.cpmsNo || '', sentAt: o.sentAt || '', reason: o.status === DST.VOID ? o.reason : '',
+  return { id: o.id, docNo: o.docNo, date: o.date, title: o.title, party: o.party, attach: o.ext === 'Y' ? String(o.attach || '').split('\n').filter(function (t) { return t; }) : [], status: o.status, author: o.author, ext: o.ext === 'Y', cpmsNo: o.cpmsNo || '', sentAt: o.sentAt || '', reason: o.status === DST.VOID ? o.reason : '',
     mine: o.authorId === me.id, canSend: o.ext === 'Y' && (o.status === DST.TAKEN || o.status === DST.SENT) && (o.authorId === me.id || me.role === MANAGER_ROLE || me.role === '공무'),
     canVoid: o.ext === 'Y' && o.status === DST.TAKEN && (o.authorId === me.id || me.role === MANAGER_ROLE) };
 }
@@ -4201,6 +4203,7 @@ function takeDocNo_(req) {
   const me = g.s;
   const title = cleanText_(req.title, 80), party = cleanText_(req.party, 60);
   if (title.length < 2) return fail_('PARAM', '공문 제목을 적어 주세요. 나중에 어떤 공문의 번호인지 알 수 있어야 합니다.');
+  const att = docNoAttach_(req.attach); if (att.err) return att.err;
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
@@ -4208,7 +4211,7 @@ function takeDocNo_(req) {
     const recent = docRows_(sh).filter(function (o) { return o.ext === 'Y' && o.status === DST.TAKEN && o.authorId === me.id && o.title === title && docNoMinutes_(o.created, now) < DOCNO_DUP_MIN; })[0];
     if (recent) return { ok: true, item: docNoRow_(recent, me), again: true }; // 두 번 누른 것
     const o = { id: 'DOC-' + Utilities.getUuid().replace(/-/g, '').slice(0, 12), docNo: nextDocNo_('공문'), kind: '공문', status: DST.TAKEN, date: now.slice(0, 10), title: title, party: party,
-      replied: '', link: '', docId: '', folderId: '', pdf: '', ref: '', summary: '', attach: '', note: '', due: '', cat: '', amount: '', reviewer: '', reviewedAt: '', approver: '', approvedAt: '', reason: '',
+      replied: '', link: '', docId: '', folderId: '', pdf: '', ref: '', summary: '', attach: att.list.join('\n'), note: '', due: '', cat: '', amount: '', reviewer: '', reviewedAt: '', approver: '', approvedAt: '', reason: '',
       hq: '', hqBy: '', hqAt: '', hqSubmitAt: '', hqNote: '', authorId: me.id, author: me.name, created: now, ext: 'Y', cpmsNo: '', sentAt: '' };
     docWrite_(sh, o);
     audit_(me.id, '공문번호발급', o.docNo + ' ' + title);
@@ -4251,7 +4254,7 @@ const DOCNO_TEMPLATE_ID = '1_-Bd7IkspAOyG0AOQBvWZmCwU-Z1_SEu'; // _템플릿·�
 // 양식 안에서 바꿔 넣을 자리(양식에 딱 한 번 나오는 글자). 양식을 바꾸면 여기도 맞춘다.
 // 양식을 받을 때마다 늘 바꿔 넣는 글자(현장소장 지시 2026-11-27: 발신 명의는 현장대리인). 드라이브의 양식 파일은 고치지 않는다.
 const DOCNO_FIXED = [{ find: '대표이사', put: '현장대리인' }, { find: ' 박 해 림', put: ' 임 석 인' }];
-const DOCNO_MARKS = { no: '문서번호 : 호남-공문-2026-', date: '시행일자 : 2026년 11월    일', party: ' : 책임건설사업관리기술인', title: 'ㅇㅇㅇ 제출의 건.' };
+const DOCNO_MARKS = { no: '문서번호 : 호남-공문-2026-', date: '시행일자 : 2026년 11월    일', party: ' : 책임건설사업관리기술인', title: 'ㅇㅇㅇ 제출의 건.', attach: '◆ 붙임 : ㅇㅇㅇ 1부.  끝.' };
 function docNoTemplate_(req) {
   const g = expAuth_(req); if (g.err) return g.err;
   try {
@@ -4260,5 +4263,35 @@ function docNoTemplate_(req) {
     return { ok: true, name: f.getName(), size: bytes.length, data: Utilities.base64Encode(bytes), marks: DOCNO_MARKS, fixed: DOCNO_FIXED };
   } catch (e) {
     return fail_('DRIVE', '공문 양식 파일을 읽지 못했습니다. 드라이브 _템플릿·자동화 폴더의 「동우_공문양식_v2(대외제출용).hwpx」를 확인해 주세요.');
+  }
+}
+
+// ── v2.38: 붙임(첨부 자료 제목) ──
+// 파일은 ERP에 올리지 않는다(CPMS에 직접 올린다). 제목만 적어 두었다가 한글 공문의 붙임 줄에 넣는다.
+const DOCNO_ATTACH_MAX = 10;
+function docNoAttach_(raw) {
+  const arr = Array.isArray(raw) ? raw : String(raw === undefined || raw === null ? '' : raw).split(/\n/);
+  const list = arr.map(function (t) { return cleanText_(t, 80).replace(/[<>]/g, ''); }).filter(function (t) { return t; });
+  if (list.length > DOCNO_ATTACH_MAX) return { err: fail_('PARAM', '붙임은 ' + DOCNO_ATTACH_MAX + '건까지 적을 수 있습니다.') };
+  return { list: list };
+}
+function setDocNoAttach_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s;
+  const att = docNoAttach_(req.attach); if (att.err) return att.err;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = ensureDocSheet_(getDb_());
+    const o = docFind_(sh, String(req.id || ''));
+    if (!o) return fail_('NOT_FOUND', '없는 번호입니다.');
+    if (o.ext !== 'Y' || (o.status !== DST.TAKEN && o.status !== DST.SENT)) return fail_('STATE', '번호만 받은 공문의 붙임만 고칠 수 있습니다.');
+    if (o.authorId !== me.id && me.role !== MANAGER_ROLE && me.role !== '공무') return fail_('FORBIDDEN', '번호를 받은 사람 또는 공무·현장소장만 고칠 수 있습니다.');
+    o.attach = att.list.join('\n');
+    docWrite_(sh, o, o._row);
+    audit_(me.id, '공문붙임수정', o.docNo + ' / ' + att.list.length + '건');
+    return { ok: true, item: docNoRow_(o, me) };
+  } finally {
+    lock.releaseLock();
   }
 }
