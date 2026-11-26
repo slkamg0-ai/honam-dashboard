@@ -1,5 +1,6 @@
 /**
  * HN28 현장 ERP v2 — 서버 (Apps Script)  1단계 로그인·직원 관리 / 2단계 경비 입력·결재·문서번호·영수증 / 3단계 월 마감·누락분 / 4단계 작업일보
+ *  v2.35: 「공문 번호 받기」 — 한글로 따로 쓰는 대외 공문의 번호만 순서대로 발급(takeDocNo), CPMS 번호·발송일 기록(sentDocNo), 공문 대장(listDocNo). 문서 시트 맨 뒤 「번호만발급」「CPMS번호」「발송일」 열
  *  v2.34: 「작업계획·일정」 — 주간계획 시트를 그대로 쓰는 계획 화면(listPlan), 여러 줄 한 번에·고치기·갑자기 생긴 일정(「긴급」 열). 소장 작업일지는 메뉴에서 뺌(자료·서버 기능은 그대로)
  *  v2.33: 기준 자료 — 제출서류 기한 알림(대시보드)·개소별 내역/수량/도면 쪽 조회·공종/품셈 검색·설계변경 이력·내역·수량 확인·안전보건대장 이행 확인. 기준 시트는 읽기만, 입력 칸만 쓴다
  *  v2.32: 경비 빠른 입력 — 영수증만 올리기(quickReceipt)·사진 따로 올리기(addReceipt)·거래처 기억(expHints)·내 초안(listExpenses drafts). 경비 시트 맨 뒤에 「자동입력」「자동메모」 열 추가
@@ -84,7 +85,7 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.34' }; }
+function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.35' }; }
 
 function route_(req) {
   const t0 = Date.now();
@@ -149,6 +150,9 @@ function route_(req) {
       case 'saveWeek': out = saveWeek_(req); break;
       case 'delWeek': out = delWeek_(req); break;
       case 'listPlan': out = listPlan_(req); break;
+      case 'listDocNo': out = listDocNo_(req); break;
+      case 'takeDocNo': out = takeDocNo_(req); break;
+      case 'sentDocNo': out = sentDocNo_(req); break;
       case 'saveTask': out = saveTask_(req); break;
       case 'doneTask': out = doneTask_(req); break;
       case 'reopenTask': out = reopenTask_(req); break;
@@ -1873,7 +1877,8 @@ function getReceipt_(req) {
 // ───────────────────────────── 문서(품의·공문·접수) ─────────────────────────────
 const SHEET_DOC = '문서';
 const DOC_KINDS = ['품의', '공문', '접수'];
-const DST = { DRAFT: '작성중', REVIEW: '검토대기', APPROVAL: '승인대기', DONE: '확정', REJECT: '반려', VOID: '결번', RECV: '접수' };
+const DST = { DRAFT: '작성중', REVIEW: '검토대기', APPROVAL: '승인대기', DONE: '확정', REJECT: '반려', VOID: '결번', RECV: '접수',
+  TAKEN: '번호발급', SENT: '발송' }; // v2.35: 한글로 따로 써서 CPMS로 보내는 공문 — 번호만 받은 상태 / 발송을 기록한 상태
 const DOC_SEND_ROOT = '1TBav2JZBLtP5vNk5ykiQPsUO3j2FSDI0'; // 발신 폴더
 const DOC_RECV_ROOT = '18_1g88ZsoicYAQSHGlUY079loV6XGRPp'; // 수신 폴더
 const DOC_TEMPLATE = { '품의': '1tVgu9H9z9f1hNVgyFr0lDNQw1H4L_ZmZBz04e3hlpfM', '공문': '1SmleUL-mt_QXACyVUa7hRrC53gkHDiQWw2KK9vkgp8Y' };
@@ -1881,7 +1886,8 @@ const DOC_FIELDS = [['id', 'ID'], ['docNo', '문서번호'], ['kind', '구분'],
   ['due', '회신기한'], ['replied', '회신여부'], ['link', '문서링크'], ['docId', '문서ID'], ['folderId', '폴더ID'], ['pdf', '확정PDF'], ['ref', '참조'],
   ['summary', '본문요지'], ['attach', '붙임'], ['note', '비고'], ['authorId', '작성자ID'], ['author', '작성자'], ['reviewer', '검토자'], ['reviewedAt', '검토일시'],
   ['approver', '승인자'], ['approvedAt', '승인일시'], ['reason', '반려사유'], ['hq', '본사상태'], ['hqBy', '본사처리자'], ['hqAt', '본사처리일시'],
-  ['hqSubmitAt', '본사제출일시'], ['hqNote', '본사메모'], ['created', '작성일시'], ['updated', '수정일시'], ['cat', '문서구분'], ['amount', '집행금액'], ['gapji', '갑지PDF'], ['files', '첨부파일'], ['seal', '문서해시'], ['mail', '본사메일'], ['rev', '개정차수'], ['revs', '개정이력']];
+  ['hqSubmitAt', '본사제출일시'], ['hqNote', '본사메모'], ['created', '작성일시'], ['updated', '수정일시'], ['cat', '문서구분'], ['amount', '집행금액'], ['gapji', '갑지PDF'], ['files', '첨부파일'], ['seal', '문서해시'], ['mail', '본사메일'], ['rev', '개정차수'], ['revs', '개정이력'],
+  ['ext', '번호만발급'], ['cpmsNo', 'CPMS번호'], ['sentAt', '발송일']]; // v2.35: 맨 뒤에만 추가. 번호만발급=Y는 ERP에서 본문을 만들지 않고 번호만 받은 공문
 // 문서구분(갑지의 분류): 품의와 공문에만 있다. 이름만 저장한다.
 const DOC_CATS = { '품의': ['현장품의', '본사품의', '변경품의'], '공문': ['본사문서', '대관공문', '안전점검', '기타'] };
 const DOC_HEADERS = DOC_FIELDS.map(function (f) { return f[1]; });
@@ -1943,6 +1949,7 @@ function docPublic_(o) {
     authorId: o.authorId, author: o.author, reviewer: o.reviewer, reviewedAt: o.reviewedAt, approver: o.approver, approvedAt: o.approvedAt, reason: o.reason,
     hq: { state: o.hq, by: o.hqBy, at: o.hqAt, submitAt: o.hqSubmitAt, note: o.hqNote }, created: o.created, updated: o.updated, cat: o.cat, amount: o.amount, gapji: o.gapji,
     files: docFilesOf_(o).map(docFilePublic_), seal: o.seal || '', mail: docMailInfo_(o),
+    ext: o.ext === 'Y', cpmsNo: o.cpmsNo || '', sentAt: o.sentAt || '',
     rev: docRevNo_(o), revs: docRevsOf_(o).map(function (r) { return { r: r.r, at: r.at, by: r.by, reason: r.reason, seal: r.seal, approvedAt: r.approvedAt, pdf: r.pdf, gapji: r.gapji, hq: r.hq, mail: r.mail, files: (r.files || []).map(function (f) { return { n: f.n, name: f.name, sha: f.sha }; }) }; })
   };
 }
@@ -2843,6 +2850,7 @@ function voidDoc_(req) {
     if (o.authorId !== me.id && me.role !== MANAGER_ROLE) return fail_('FORBIDDEN', '쓴 사람 또는 현장소장만 결번 처리할 수 있습니다.');
     if (o.status === DST.VOID) return fail_('STATE', '이미 결번입니다.');
     if (o.status === DST.DONE) return fail_('STATE', '확정된 문서는 결번 처리할 수 없습니다.');
+    if (o.status === DST.SENT) return fail_('STATE', '발송을 기록한 공문은 결번 처리할 수 없습니다.');
     if (o.status === DST.REVIEW || o.status === DST.APPROVAL) return fail_('STATE', '결재 중인 문서입니다. 반려된 뒤에 결번 처리할 수 있습니다.');
     o.status = DST.VOID; o.reason = reason;
     docWrite_(sh, o, o._row);
@@ -3150,6 +3158,7 @@ function dashboard_(req) {
   const outTasks = taskOpen.filter(function (o) { return o.byId === me.id && o.toId !== me.id; });
   const outLate = count(outTasks, function (o) { return o.due && o.due < today; });
   add('taskOut', '내가 지시한 업무 진행 중' + (outLate ? ' (기한 지남 ' + outLate + '건)' : ''), outTasks.length, '건', outLate ? 'late' : 'mine', 'task');
+  add('docNoOpen', '번호만 받고 발송 기록이 없는 공문', count(docs, function (o) { return mine(o) && o.status === DST.TAKEN && String(o.created).slice(0, 10) <= ymdAdd_(today, -DOCNO_REMIND_DAYS); }), '건', 'warn', 'docno');
   add('docDraft', '작성 중인 내 문서', count(docs, function (o) { return mine(o) && o.status === DST.DRAFT; }), '건', 'mine', 'doc');
   add('expDraft', '작성 중인 내 경비', count(exps, function (o) { return mine(o) && o.status === ST.DRAFT; }), '건', 'mine', 'exp');
   add('opsDraft', '작성 중인 내 작업일보', count(ops, function (o) { return mine(o) && o.status === OST.DRAFT; }), '건', 'mine', 'ops');
@@ -4163,4 +4172,72 @@ function hazSave_(req) {
     audit_(me.id, '안전보건이행확인', hit.id + ' → ' + (date || '지움'));
     return { ok: true, id: hit.id, date: date, who: who, action: action };
   } finally { lock.releaseLock(); }
+}
+
+// ═══════════════ v2.35: 공문 번호 받기 ═══════════════
+// 구성원이 한글로 공문을 쓰고 CPMS에 올려 보낼 때, 마지막 번호를 기억하지 않아도 되게 번호만 순서대로 내준다.
+// 번호는 「공문 쓰기」와 같은 일련번호(호남-공문-연도-NNN)를 쓴다. 폴더·서식은 만들지 않는다. 안 쓰게 된 번호는 결번(voidDoc)으로 남긴다.
+const DOCNO_REMIND_DAYS = 3;   // 번호를 받고 이만큼 지나도 발송 기록이 없으면 받은 사람의 「오늘 처리할 일」에 띄운다
+const DOCNO_DUP_MIN = 3;       // 같은 사람이 같은 제목으로 이 시간(분) 안에 다시 누르면 새 번호를 내지 않고 방금 번호를 돌려준다
+function docNoRow_(o, me) {
+  return { id: o.id, docNo: o.docNo, date: o.date, title: o.title, party: o.party, status: o.status, author: o.author, ext: o.ext === 'Y', cpmsNo: o.cpmsNo || '', sentAt: o.sentAt || '', reason: o.status === DST.VOID ? o.reason : '',
+    mine: o.authorId === me.id, canSend: o.ext === 'Y' && (o.status === DST.TAKEN || o.status === DST.SENT) && (o.authorId === me.id || me.role === MANAGER_ROLE || me.role === '공무'),
+    canVoid: o.ext === 'Y' && o.status === DST.TAKEN && (o.authorId === me.id || me.role === MANAGER_ROLE) };
+}
+function listDocNo_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s, today = nowStr_().slice(0, 10), y = today.slice(0, 4);
+  const rows = docRows_(ensureDocSheet_(getDb_())).filter(function (o) { return o.kind === '공문' && String(o.docNo).indexOf('-' + y + '-') > 0; });
+  rows.sort(function (a, b) { return a.docNo < b.docNo ? 1 : a.docNo > b.docNo ? -1 : 0; });
+  const parties = {}; rows.forEach(function (o) { if (o.party) parties[o.party] = (parties[o.party] || 0) + 1; });
+  return { ok: true, today: today, next: '호남-공문-' + y + '-' + pad_(peekSeq_('DOC:공문:' + y) + 1, 3), items: rows.map(function (o) { return docNoRow_(o, me); }),
+    parties: Object.keys(parties).sort(function (a, b) { return parties[b] - parties[a]; }).slice(0, 12) };
+}
+function takeDocNo_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s;
+  const title = cleanText_(req.title, 80), party = cleanText_(req.party, 60);
+  if (title.length < 2) return fail_('PARAM', '공문 제목을 적어 주세요. 나중에 어떤 공문의 번호인지 알 수 있어야 합니다.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = ensureDocSheet_(getDb_()), now = nowStr_();
+    const recent = docRows_(sh).filter(function (o) { return o.ext === 'Y' && o.status === DST.TAKEN && o.authorId === me.id && o.title === title && docNoMinutes_(o.created, now) < DOCNO_DUP_MIN; })[0];
+    if (recent) return { ok: true, item: docNoRow_(recent, me), again: true }; // 두 번 누른 것
+    const o = { id: 'DOC-' + Utilities.getUuid().replace(/-/g, '').slice(0, 12), docNo: nextDocNo_('공문'), kind: '공문', status: DST.TAKEN, date: now.slice(0, 10), title: title, party: party,
+      replied: '', link: '', docId: '', folderId: '', pdf: '', ref: '', summary: '', attach: '', note: '', due: '', cat: '', amount: '', reviewer: '', reviewedAt: '', approver: '', approvedAt: '', reason: '',
+      hq: '', hqBy: '', hqAt: '', hqSubmitAt: '', hqNote: '', authorId: me.id, author: me.name, created: now, ext: 'Y', cpmsNo: '', sentAt: '' };
+    docWrite_(sh, o);
+    audit_(me.id, '공문번호발급', o.docNo + ' ' + title);
+    return { ok: true, item: docNoRow_(o, me) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+function docNoMinutes_(a, b) {
+  const t = function (s) { const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(String(s)); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : NaN; };
+  const d = (t(b) - t(a)) / 60000; return isNaN(d) ? 1e9 : d;
+}
+/** CPMS에 올려 보낸 뒤 CPMS 문서번호와 발송일을 적는다. 다시 적으면 고쳐진다. 발송일을 비우면 「번호발급」으로 되돌린다. */
+function sentDocNo_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s, today = nowStr_().slice(0, 10);
+  const cpmsNo = cleanText_(req.cpmsNo, 40), sentAt = cleanText_(req.sentAt, 10);
+  if (sentAt && (!validDate_(sentAt) || sentAt > today)) return fail_('PARAM', '발송일은 오늘까지의 날짜로 적어 주세요.');
+  if (!sentAt && cpmsNo) return fail_('PARAM', '발송일을 적어 주세요.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = ensureDocSheet_(getDb_());
+    const o = docFind_(sh, String(req.id || ''));
+    if (!o) return fail_('NOT_FOUND', '없는 번호입니다.');
+    if (o.ext !== 'Y' || (o.status !== DST.TAKEN && o.status !== DST.SENT)) return fail_('STATE', '번호만 받은 공문에만 발송을 기록할 수 있습니다.');
+    if (o.authorId !== me.id && me.role !== MANAGER_ROLE && me.role !== '공무') return fail_('FORBIDDEN', '번호를 받은 사람 또는 공무·현장소장만 적을 수 있습니다.');
+    o.cpmsNo = cpmsNo; o.sentAt = sentAt; o.status = sentAt ? DST.SENT : DST.TAKEN;
+    docWrite_(sh, o, o._row);
+    audit_(me.id, '공문발송기록', o.docNo + ' / ' + (sentAt ? sentAt + (cpmsNo ? ' / CPMS ' + cpmsNo : '') : '기록 지움'));
+    return { ok: true, item: docNoRow_(o, me) };
+  } finally {
+    lock.releaseLock();
+  }
 }

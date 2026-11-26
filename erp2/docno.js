@@ -1,0 +1,125 @@
+/* HN28 현장 ERP v2.35 — 공문 번호 받기: 한글로 따로 써서 CPMS로 보내는 대외 공문의 번호를 순서대로 받아 간다.
+ * 마지막 번호를 기억하거나 찾아볼 필요가 없고, 여러 사람이 동시에 받아도 겹치지 않는다(번호는 서버가 한 번에 한 사람씩 내준다).
+ * 보낸 뒤 CPMS 문서번호와 발송일을 적어 현장 번호와 짝을 맞춘다. 서버가 보낸 글자는 모두 textContent 로만 넣는다. */
+(function () {
+  'use strict';
+  var E = window.ERP2; if (!E) return;
+  var $ = E.$, el = E.el;
+  var R = null, busy = false, seq = 0, got = null, filter = 'mine';
+
+  function msg(t, info) { var m = $('nMsg'); m.className = 'msg' + (info ? ' info' : ''); m.textContent = t || ''; }
+  function btn(text, cls, fn) { var b = el('button', cls || '', text); b.type = 'button'; b.onclick = fn; return b; }
+  function input(type, value, ph, max) { var i = document.createElement('input'); i.type = type; i.value = value || ''; if (ph) i.placeholder = ph; if (max) i.maxLength = max; i.autocomplete = 'off'; return i; }
+
+  function open() { E.showView('vNo'); window.scrollTo(0, 0); got = null; $('nGot').classList.add('hide'); load(); }
+  $('tileNo').onclick = open;
+  $('nBack').onclick = function () { E.showView('vHome'); };
+  E.onLeave.push(function () { R = null; got = null; busy = false; seq++; filter = 'mine'; $('nList').textContent = ''; $('nGot').classList.add('hide'); $('nTitle').value = ''; $('nParty').value = ''; });
+  E.openItem = E.openItem || {}; E.openItem.docno = open;
+
+  function load(note) {
+    var my = ++seq; if (!note) msg('불러오는 중…', true);
+    E.api('listDocNo', {}, 25000).then(function (r) {
+      if (my !== seq) return;
+      if (E.authLost(r)) return;
+      if (!r || !r.ok) { R = null; $('nList').textContent = ''; $('nNext').textContent = ''; msg(r && r.error === 'UNKNOWN_ACTION' ? '서버를 v2.35로 배포하면 쓸 수 있습니다.' : (r && r.message) || '불러오지 못했습니다.'); $('nTake').disabled = true; return; }
+      R = r; $('nTake').disabled = false; msg(note || '', true);
+      $('nNext').textContent = '다음 번호: ' + r.next;
+      var dl = $('nParties'); dl.textContent = ''; r.parties.forEach(function (p) { var o = document.createElement('option'); o.value = p; dl.appendChild(o); });
+      draw();
+    });
+  }
+
+  // ── 번호 받기 ──
+  $('nTake').onclick = function () {
+    if (busy || !R) return;
+    var title = $('nTitle').value.trim(), party = $('nParty').value.trim();
+    if (title.length < 2) { msg('공문 제목을 적어 주세요.'); $('nTitle').focus(); return; }
+    busy = true; $('nTake').disabled = true; msg('번호를 받는 중…', true);
+    E.api('takeDocNo', { title: title, party: party }, 30000).then(function (r) {
+      busy = false; $('nTake').disabled = false;
+      if (E.authLost(r)) return;
+      if (!r || !r.ok) { msg((r && r.message) || '번호를 받지 못했습니다.'); return; }
+      got = r.item; $('nTitle').value = ''; $('nParty').value = '';
+      showGot(r.again); load(' ');
+    });
+  };
+  $('nTitle').onkeydown = $('nParty').onkeydown = function (ev) { if (ev.key === 'Enter') $('nTake').click(); };
+  function showGot(again) {
+    var g = $('nGot'); g.textContent = ''; g.classList.remove('hide');
+    g.appendChild(el('div', 'ngl', again ? '방금 받은 번호입니다 (새로 내지 않았습니다)' : '받은 문서번호'));
+    g.appendChild(el('div', 'ngn', got.docNo));
+    g.appendChild(el('div', 'ngt', got.title + (got.party ? ' · 수신 ' + got.party : '')));
+    var b = btn('번호 복사', 'pri', function () { copy(got.docNo, b); }); b.style.marginTop = '10px'; g.appendChild(b);
+    g.appendChild(el('div', 'desc', '한글 공문의 문서번호 칸에 붙여 넣으세요. CPMS에 올려 보낸 뒤 아래 목록에서 CPMS 번호와 발송일을 적어 주세요.'));
+    copy(got.docNo, b, true);
+  }
+  function copy(text, b, quiet) {
+    var done = function () { b.textContent = '복사했습니다 ✓'; setTimeout(function () { b.textContent = '번호 복사'; }, 2500); };
+    var fallback = function () {
+      try { var t = document.createElement('textarea'); t.value = text; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select(); var ok = document.execCommand('copy'); document.body.removeChild(t); if (ok) done(); else if (!quiet) msg('복사하지 못했습니다. 번호를 길게 눌러 복사해 주세요.'); }
+      catch (e) { if (!quiet) msg('복사하지 못했습니다. 번호를 길게 눌러 복사해 주세요.'); }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+  }
+
+  // ── 대장 ──
+  var ST_CLS = { '번호발급': 'st-검토대기', '발송': 'st-승인', '결번': 'st-결번', '확정': 'st-확정', '작성중': 'st-작성중', '검토대기': 'st-검토대기', '승인대기': 'st-승인대기', '반려': 'st-반려' };
+  var ST_LABEL = { '번호발급': '발송 전' };
+  function draw() {
+    var box = $('nList'); box.textContent = '';
+    var open = R.items.filter(function (x) { return x.mine && x.ext && x.status === '번호발급'; });
+    var chips = $('nFilters'); chips.textContent = '';
+    [['mine', '내가 받은 번호 · 발송 전 ' + open.length], ['all', '올해 공문 대장 ' + R.items.length]].forEach(function (f) { chips.appendChild(btn(f[1], filter === f[0] ? 'sel' : '', function () { filter = f[0]; draw(); })); });
+    var list = filter === 'mine' ? R.items.filter(function (x) { return x.mine && x.ext; }) : R.items;
+    if (!list.length) { box.appendChild(el('div', 'desc', filter === 'mine' ? '받은 번호가 없습니다.' : '올해 등록된 공문이 없습니다.')); return; }
+    list.forEach(function (x) { box.appendChild(card(x)); });
+  }
+  function card(x) {
+    var c = el('div', 'xi rc'); if (x.status === '결번') c.style.opacity = '.6';
+    var r1 = el('div', 'r1'); r1.appendChild(el('span', '', x.docNo)); r1.appendChild(el('span', '', x.date.slice(5).replace('-', '.'))); c.appendChild(r1);
+    c.appendChild(el('div', 'r2 ntitle', x.title));
+    var r2 = el('div', 'r2'); r2.appendChild(el('span', 'st ' + (ST_CLS[x.status] || 'st-작성중'), ST_LABEL[x.status] || x.status));
+    r2.appendChild(document.createTextNode(' ' + [x.party ? '수신 ' + x.party : '', x.author, x.ext ? '' : 'ERP에서 작성', x.sentAt ? '발송 ' + x.sentAt : '', x.cpmsNo ? 'CPMS ' + x.cpmsNo : '', x.reason ? '결번 사유: ' + x.reason : ''].filter(Boolean).join(' · ')));
+    c.appendChild(r2);
+    var box = el('div');
+    if (x.canSend || x.canVoid) {
+      var row = el('div', 'rrow');
+      row.appendChild(btn('번호 복사', 'sm', function () { var b = this; copy(x.docNo, b); }));
+      if (x.canSend) row.appendChild(btn(x.status === '발송' ? '발송 기록 고치기' : '발송 기록', 'sm' + (x.status === '발송' ? '' : ' ok'), function () { sendBox(box, x); }));
+      if (x.canVoid) row.appendChild(btn('결번', 'sm', function () { voidBox(box, x); }));
+      c.appendChild(row);
+    }
+    c.appendChild(box);
+    return c;
+  }
+  function act(action, data, okText) {
+    if (busy) return; busy = true; msg('저장하는 중…', true);
+    E.api(action, data, 30000).then(function (r) {
+      busy = false;
+      if (E.authLost(r)) return;
+      if (!r || !r.ok) { msg((r && r.message) || '저장하지 못했습니다.'); return; }
+      load(okText);
+    });
+  }
+  function sendBox(box, x) {
+    box.textContent = ''; var w = el('div', 'rask'), g = el('div', 'grid2');
+    var no = input('text', x.cpmsNo, 'CPMS에서 받은 번호', 40), d = input('date', x.sentAt || R.today); d.max = R.today;
+    var a = el('div'); a.appendChild(el('label', '', 'CPMS 문서번호')); a.appendChild(no); g.appendChild(a);
+    var b = el('div'); b.appendChild(el('label', '', '발송일')); b.appendChild(d); g.appendChild(b); w.appendChild(g);
+    var row = el('div', 'rrow');
+    row.appendChild(btn('취소', 'sm', function () { box.textContent = ''; }));
+    if (x.status === '발송') row.appendChild(btn('기록 지우기', 'sm', function () { if (confirm('발송 기록을 지우고 「발송 전」으로 되돌릴까요?')) act('sentDocNo', { id: x.id, cpmsNo: '', sentAt: '' }, '발송 기록을 지웠습니다.'); }));
+    row.appendChild(btn('저장', 'sm ok', function () { if (!d.value) { msg('발송일을 골라 주세요.'); return; } act('sentDocNo', { id: x.id, cpmsNo: no.value.trim(), sentAt: d.value }, x.docNo + ' 발송을 기록했습니다.'); }));
+    w.appendChild(row); box.appendChild(w); no.focus();
+  }
+  function voidBox(box, x) {
+    box.textContent = ''; var w = el('div', 'rask');
+    w.appendChild(el('div', 'desc', '쓰지 않게 된 번호는 지우지 않고 결번으로 남깁니다. 이 번호는 다시 쓰지 않습니다.'));
+    var why = input('text', '', '결번 사유 (예: 공문을 보내지 않기로 함)', 200); w.appendChild(why);
+    var row = el('div', 'rrow');
+    row.appendChild(btn('취소', 'sm', function () { box.textContent = ''; }));
+    row.appendChild(btn('결번 처리', 'sm', function () { if (why.value.trim().length < 2) { msg('결번 사유를 적어 주세요.'); return; } act('voidDoc', { id: x.id, reason: why.value.trim() }, x.docNo + ' 결번 처리했습니다.'); }));
+    w.appendChild(row); box.appendChild(w); why.focus();
+  }
+})();
