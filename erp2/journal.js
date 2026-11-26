@@ -23,7 +23,7 @@
 
   // ── 홈 타일·메뉴(현장소장만) ──
   function refreshTile() {
-    var on = isMgr();
+    var on = false; // v2.34: 작업일지는 「작업계획·일정」으로 바뀌어 메뉴에서 뺐다. 적어 둔 일지는 「소장작업일지」 시트에 그대로 있다.
     $('tileJnl').classList.toggle('hide', !on); $('navJnl').classList.toggle('hide', !on);
     if (!on) return;
     var sub = $('tileJnlSub'); sub.textContent = '하루 기록 · 협의 · 설계변경 근거';

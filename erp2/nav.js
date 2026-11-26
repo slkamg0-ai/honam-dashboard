@@ -8,14 +8,14 @@
   var E = window.ERP2; if (!E) return;
   var $ = E.$, el = E.el;
 
-  var TILE = { exp: 'tileExp', doc: 'tileDoc', ops: 'tileOps', task: 'tileTask', close: 'tileClose', jnl: 'tileJnl', site: 'tileSite', ref: 'tileRef' };
-  var VIEW_KEY = { vHome: 'home', vApv: 'apv', vExp: 'exp', vDoc: 'doc', vOps: 'ops', vTask: 'task', vClose: 'close', vOrg: 'org', vJnl: 'jnl', vSite: 'site', vRef: 'ref' };
+  var TILE = { exp: 'tileExp', doc: 'tileDoc', ops: 'tileOps', task: 'tileTask', close: 'tileClose', jnl: 'tileJnl', site: 'tileSite', ref: 'tileRef', plan: 'tilePlan' };
+  var VIEW_KEY = { vHome: 'home', vApv: 'apv', vExp: 'exp', vDoc: 'doc', vOps: 'ops', vTask: 'task', vClose: 'close', vOrg: 'org', vJnl: 'jnl', vSite: 'site', vRef: 'ref', vPlan: 'plan' };
   var SIDE_VIEWS = ['vOrg', 'vStamp', 'vAdmin', 'vApv'];   // 나갈 때 정리 단계(홈으로 버튼)를 거쳐야 하는 화면
   var APPROVE = { exp: 1, doc: 1, ops: 1 };
   var opener = null, pollTimer = 0;
 
   function current() {
-    var views = ['vHome', 'vApv', 'vOrg', 'vStamp', 'vAdmin', 'vExp', 'vClose', 'vOps', 'vDoc', 'vTask', 'vJnl', 'vSite', 'vRef'];
+    var views = ['vHome', 'vApv', 'vOrg', 'vStamp', 'vAdmin', 'vExp', 'vClose', 'vOps', 'vDoc', 'vTask', 'vJnl', 'vSite', 'vRef', 'vPlan'];
     for (var i = 0; i < views.length; i++) if (!$(views[i]).classList.contains('hide')) return views[i];
     return '';
   }
@@ -86,13 +86,13 @@
       body.appendChild(item('공문 쓰기', '감리단 · 발주처로 보내는 문서', function () { quickNew('doc', 'dNewG'); }));
       body.appendChild(item('받은 문서 접수', '발주처 · 감리단에서 온 공문', function () { quickNew('doc', 'dNewR'); }));
       if (gm) body.appendChild(item('업무 지시', '담당자와 기한 정하기', function () { quickNew('task', 'tNew'); }));
-      if (me.role === '현장소장') body.appendChild(item('작업일지 쓰기', '나만 보는 하루 기록', function () { quickNew('jnl', 'jNew'); }));
+      if (gm) body.appendChild(item('작업계획·일정 적기', '내일 · 1주 계획 · 갑자기 생긴 일정', function () { openTile('plan'); }));
     } else {
       $('navSheetT').textContent = '메뉴';
       body.appendChild(item('경비', '영수증 등록 · 검토 · 승인', function () { openTile('exp'); }));
       body.appendChild(item('작업일보', '출역 · 장비 · 작업내용', function () { openTile('ops'); }));
       body.appendChild(item('업무 지시', '지시 · 기한 · 완료 확인', function () { openTile('task'); }));
-      if (me.role === '현장소장') body.appendChild(item('작업일지', '나만 보는 하루 기록 · 검색', function () { openTile('jnl'); }));
+      body.appendChild(item('작업계획·일정', '내일 · 1주 계획 · 갑자기 생긴 일정', function () { openTile('plan'); }));
       body.appendChild(item('공구 자료', '착공내역 · 설계도면', function () { openTile('site'); }));
       body.appendChild(item('기준 자료', '제출서류 기한 · 내역·수량 · 설계변경 · 안전보건', function () { openTile('ref'); }));
       body.appendChild(item('월 마감', '점검 · 마감 · 본사 제출 엑셀', function () { openTile('close'); }));

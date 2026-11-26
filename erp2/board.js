@@ -19,7 +19,7 @@
     var r = el('div', 'bdw' + (w.start <= today && w.end >= today ? ' today' : ''));
     r.appendChild(el('div', 'dt', md(w.start) + (w.end !== w.start ? '~' : '')));
     var tx = el('div', 'tx');
-    tx.appendChild(document.createTextNode((w.site ? '#' + w.site + ' ' : '') + w.text));
+    tx.appendChild(document.createTextNode((w.urgent ? '[갑자기] ' : '') + (w.site ? '#' + w.site + ' ' : '') + w.text));
     if (w.pub) tx.appendChild(el('span', 'bdpub', '현황판'));
     tx.appendChild(el('small', '', w.kind + (w.end !== w.start ? ' · ~' + md(w.end) : '') + (w.by ? ' · ' + w.by : '')));
     r.appendChild(tx);

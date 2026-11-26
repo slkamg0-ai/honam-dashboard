@@ -1,5 +1,6 @@
 /**
  * HN28 현장 ERP v2 — 서버 (Apps Script)  1단계 로그인·직원 관리 / 2단계 경비 입력·결재·문서번호·영수증 / 3단계 월 마감·누락분 / 4단계 작업일보
+ *  v2.34: 「작업계획·일정」 — 주간계획 시트를 그대로 쓰는 계획 화면(listPlan), 여러 줄 한 번에·고치기·갑자기 생긴 일정(「긴급」 열). 소장 작업일지는 메뉴에서 뺌(자료·서버 기능은 그대로)
  *  v2.33: 기준 자료 — 제출서류 기한 알림(대시보드)·개소별 내역/수량/도면 쪽 조회·공종/품셈 검색·설계변경 이력·내역·수량 확인·안전보건대장 이행 확인. 기준 시트는 읽기만, 입력 칸만 쓴다
  *  v2.32: 경비 빠른 입력 — 영수증만 올리기(quickReceipt)·사진 따로 올리기(addReceipt)·거래처 기억(expHints)·내 초안(listExpenses drafts). 경비 시트 맨 뒤에 「자동입력」「자동메모」 열 추가
  *  v2.28: 작업일보 출력(opsReport) — 감리단 보고 양식 PDF, 일일·기간·월간
@@ -83,7 +84,7 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.33' }; }
+function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.34' }; }
 
 function route_(req) {
   const t0 = Date.now();
@@ -147,6 +148,7 @@ function route_(req) {
       case 'listTasks': out = listTasks_(req); break;
       case 'saveWeek': out = saveWeek_(req); break;
       case 'delWeek': out = delWeek_(req); break;
+      case 'listPlan': out = listPlan_(req); break;
       case 'saveTask': out = saveTask_(req); break;
       case 'doneTask': out = doneTask_(req); break;
       case 'reopenTask': out = reopenTask_(req); break;
@@ -633,7 +635,7 @@ function getMaster_(req) {
     sites: SITES.map(function (r) { const p = opsPlan_()[r[0]] || ['', '']; return { no: r[0], code: r[1], route: r[2], location: r[3], work: r[4], planStart: p[0], planEnd: p[1] }; }),
     holidays: opsHolidays_(), opsWeather: OPS_WEATHER, opsKinds: OPS_KINDS,
     execBudget: EXEC_BUDGET, closed: closedMonths_(true), manager: siteManagerName_(),
-    maxReceipts: MAX_RECEIPTS, today: nowStr_().slice(0, 10), quick: true, ref: true
+    maxReceipts: MAX_RECEIPTS, today: nowStr_().slice(0, 10), quick: true, ref: true, plan: true
   };
 }
 
@@ -3231,7 +3233,8 @@ function dashboard_(req) {
 // 「주간계획」 시트: 공정표만으로는 안 보이는 이번 주 일(감독 입회·자재 반입·점검·회의 등)을 한 줄씩 적는다.
 // 현황판 열이 「게시」인 줄만 공개 현황판(로그인 없음)에 나가고, 나머지는 ERP 홈 「현장 게시판」에만 보인다.
 const SHEET_WEEK = '주간계획';
-const WEEK_HEADERS = ['ID', '날짜', '끝날짜', '구분', '개소', '내용', '현황판', '작성', '작성일시'];
+const WEEK_HEADERS = ['ID', '날짜', '끝날짜', '구분', '개소', '내용', '현황판', '작성', '작성일시', '긴급']; // v2.34: 맨 뒤에 「긴급」(Y = 갑자기 생긴 일정)
+const WEEK_MAX_LINES = 10;
 const WEEK_KINDS = ['공정', '점검·입회', '자재·장비', '회의·교육', '행정', '기타'];
 function ymdAdd_(ymd, n) { const p = String(ymd).split('-'); const d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + n)); return d.toISOString().slice(0, 10); }
 function ensureWeekSheet_(ss) {
@@ -3241,6 +3244,11 @@ function ensureWeekSheet_(ss) {
     sh.getRange(1, 1, sh.getMaxRows(), WEEK_HEADERS.length).setNumberFormat('@');
     sh.getRange(1, 1, 1, WEEK_HEADERS.length).setValues([WEEK_HEADERS]);
   }
+  // 옛 시트에는 맨 뒤 「긴급」 열의 머리글만 덧붙인다(기존 열·행은 그대로)
+  const n = WEEK_HEADERS.length;
+  if (sh.getMaxColumns() < n) sh.insertColumnsAfter(sh.getMaxColumns(), n - sh.getMaxColumns());
+  const h = sh.getRange(1, n).getValue();
+  if (h === '' || h === null) { sh.getRange(1, n, sh.getMaxRows(), 1).setNumberFormat('@'); sh.getRange(1, n).setValue(WEEK_HEADERS[n - 1]); }
   return sh;
 }
 /** 시트를 직접 고쳐도 읽히게: 날짜가 올바른 줄만, 끝날짜가 없으면 하루짜리. 글자는 길이를 자르고 꺾쇠를 뺀다. */
@@ -3248,10 +3256,11 @@ function weekRows_(ss) {
   const sh = ss.getSheetByName(SHEET_WEEK);
   if (!sh || sh.getLastRow() < 2) return [];
   const clean = function (v, n) { return cellStr_(v).replace(/[<>]/g, '').replace(/\s+/g, ' ').slice(0, n); };
-  return sh.getRange(2, 1, sh.getLastRow() - 1, WEEK_HEADERS.length).getValues().map(function (r, i) {
+  const cols = Math.min(WEEK_HEADERS.length, sh.getMaxColumns()); // 「긴급」 열이 아직 없는 옛 시트도 읽는다
+  return sh.getRange(2, 1, sh.getLastRow() - 1, cols).getValues().map(function (r, i) {
     const a = cellStr_(r[1]); let b = cellStr_(r[2]); if (!isYmd_(b) || b < a) b = a;
     return { row: i + 2, id: cellStr_(r[0]), start: a, end: b, kind: clean(r[3], 10) || '기타', site: clean(r[4], 20), text: clean(r[5], 80),
-      pub: cellStr_(r[6]) === '게시', by: clean(r[7], 20), at: cellStr_(r[8]) };
+      pub: cellStr_(r[6]) === '게시', by: clean(r[7], 20), at: cellStr_(r[8]), urgent: cellStr_(r[9]) === 'Y' };
   }).filter(function (w) { return isYmd_(w.start) && w.text; })
     .sort(function (x, y) { return x.start < y.start ? -1 : x.start > y.start ? 1 : x.row - y.row; });
 }
@@ -3260,7 +3269,7 @@ function weekMonday_(ymd) { const p = ymd.split('-'); const d = new Date(Date.UT
 function boardData_(ss, me, today, taskOpen) {
   const mon = weekMonday_(today), end = ymdAdd_(mon, 13);
   const week = weekRows_(ss).filter(function (w) { return w.end >= mon && w.start <= end; })
-    .map(function (w) { return { id: w.id, start: w.start, end: w.end, kind: w.kind, site: w.site, text: w.text, pub: w.pub, by: w.by }; });
+    .map(function (w) { return { id: w.id, start: w.start, end: w.end, kind: w.kind, site: w.site, text: w.text, pub: w.pub, by: w.by, urgent: w.urgent }; });
   const shared = taskOpen.filter(function (o) { return o.share === 'Y'; }).sort(taskOrder_).slice(0, 20).map(function (o) { return taskPublic_(o, today); });
   const recent = taskRows_(ensureTaskSheet_(ss)).filter(function (o) { return o.share === 'Y' && o.status === TST.DONE && String(o.doneAt).slice(0, 10) >= ymdAdd_(today, -7); })
     .sort(function (a, b) { return a.doneAt < b.doneAt ? 1 : -1; }).slice(0, 10).map(function (o) { return taskPublic_(o, today); });
@@ -3269,28 +3278,65 @@ function boardData_(ss, me, today, taskOpen) {
 function saveWeek_(req) {
   const g = expAuth_(req); if (g.err) return g.err;
   const me = g.s;
-  if (me.role !== MANAGER_ROLE && me.role !== '공무') return fail_('FORBIDDEN', '주간계획은 현장소장과 공무만 적을 수 있습니다.');
-  const a = String(req.start || '').trim(), b0 = String(req.end || '').trim(), text = cleanText_(req.text, 80).replace(/[<>]/g, ''), site = cleanText_(req.site, 20).replace(/[<>]/g, '');
+  if (me.role !== MANAGER_ROLE && me.role !== '공무') return fail_('FORBIDDEN', '작업계획·일정은 현장소장과 공무만 적을 수 있습니다.');
+  const a = String(req.start || '').trim(), b0 = String(req.end || '').trim(), site = cleanText_(req.site, 20).replace(/[<>]/g, '');
   const kind = WEEK_KINDS.indexOf(String(req.kind)) >= 0 ? String(req.kind) : '기타';
+  // v2.34: 여러 줄을 한 번에(texts, 한 줄 = 한 건) · 고치기(id) · 갑자기 생긴 일정 표시(urgent)
+  const raw = Array.isArray(req.texts) ? req.texts : [req.text];
+  const texts = raw.map(function (t) { return cleanText_(t, 80).replace(/[<>]/g, ''); }).filter(function (t) { return t; });
+  const editId = String(req.id || '').trim();
   if (!validDate_(a)) return fail_('INVALID', '날짜를 골라 주세요.');
   const b = b0 ? b0 : a;
   if (!validDate_(b) || b < a) return fail_('INVALID', '끝 날짜는 시작 날짜와 같거나 뒤여야 합니다.');
   if (ymdAdd_(a, 31) < b) return fail_('INVALID', '한 줄은 31일까지만 적을 수 있습니다. 긴 일정은 공정표에 넣어 주세요.');
-  if (text.length < 2) return fail_('INVALID', '내용을 2자 이상 적어 주세요.');
+  if (!texts.length || texts.some(function (t) { return t.length < 2; })) return fail_('INVALID', '내용을 2자 이상 적어 주세요.');
+  if (texts.length > WEEK_MAX_LINES) return fail_('INVALID', '한 번에 ' + WEEK_MAX_LINES + '줄까지만 적을 수 있습니다.');
+  if (editId && texts.length !== 1) return fail_('INVALID', '고칠 때는 한 줄만 적어 주세요.');
+  const urgent = req.urgent ? 'Y' : '';
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
-    const sh = ensureWeekSheet_(getDb_());
-    const id = 'WK-' + a.slice(0, 4) + '-' + pad_(nextSeq_('WK:' + a.slice(0, 4)), 3);
-    const row = sh.getLastRow() + 1;
-    sh.getRange(row, 1, 1, WEEK_HEADERS.length).setNumberFormat('@');
-    sh.getRange(row, 1, 1, WEEK_HEADERS.length).setValues([[id, a, b === a ? '' : b, kind, site, text, req.pub ? '게시' : 'ERP만', me.name, nowStr_()]]);
-    audit_(me.id, '주간계획', id + ' / ' + a + (req.pub ? ' / 현황판게시' : ''));
+    const ss = getDb_(), sh = ensureWeekSheet_(ss);
+    const ids = [];
+    if (editId) {
+      if (!/^WK-\d{4}-\d{3,}$/.test(editId)) return fail_('INVALID', '고칠 줄을 찾지 못했습니다. (ERP에서 적은 줄만 여기서 고칠 수 있습니다.)');
+      const w = weekRows_(ss).filter(function (x) { return x.id === editId; })[0];
+      if (!w) return fail_('NOT_FOUND', '이미 지워졌거나 없는 줄입니다.');
+      if (me.role !== MANAGER_ROLE && w.by !== me.name) return fail_('FORBIDDEN', '적은 사람 또는 현장소장만 고칠 수 있습니다.');
+      sh.getRange(w.row, 2, 1, 6).setNumberFormat('@');
+      sh.getRange(w.row, 2, 1, 6).setValues([[a, b === a ? '' : b, kind, site, texts[0], req.pub ? '게시' : 'ERP만']]); // 날짜~현황판. ID·작성·작성일시는 그대로
+      sh.getRange(w.row, WEEK_HEADERS.length).setNumberFormat('@'); sh.getRange(w.row, WEEK_HEADERS.length).setValue(urgent);
+      ids.push(editId);
+      audit_(me.id, '주간계획수정', editId + ' / ' + a + (req.pub ? ' / 현황판게시' : ''));
+    } else {
+      texts.forEach(function (text) {
+        const id = 'WK-' + a.slice(0, 4) + '-' + pad_(nextSeq_('WK:' + a.slice(0, 4)), 3);
+        const row = sh.getLastRow() + 1;
+        sh.getRange(row, 1, 1, WEEK_HEADERS.length).setNumberFormat('@');
+        sh.getRange(row, 1, 1, WEEK_HEADERS.length).setValues([[id, a, b === a ? '' : b, kind, site, text, req.pub ? '게시' : 'ERP만', me.name, nowStr_(), urgent]]);
+        ids.push(id);
+      });
+      audit_(me.id, '주간계획', ids.join(',') + ' / ' + a + (req.pub ? ' / 현황판게시' : '') + (urgent ? ' / 갑자기 생긴 일정' : ''));
+    }
     try { CacheService.getScriptCache().remove('publicPlan_v2'); } catch (e) { /* 캐시는 60초 뒤 저절로 바뀜 */ }
-    return { ok: true, id: id };
+    return { ok: true, id: ids[0], ids: ids };
   } finally {
     lock.releaseLock();
   }
+}
+/** v2.34 「작업계획·일정」 화면: from부터 days일 동안 걸친 줄(직원 모두 보기). 현장소장·공무가 적고, 고치기·지우기는 적은 사람 또는 현장소장. */
+function listPlan_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s, today = nowStr_().slice(0, 10);
+  const from = validDate_(String(req.from || '')) ? String(req.from) : today;
+  const days = Math.min(62, Math.max(1, intOrNull_(req.days) || 14)), to = ymdAdd_(from, days - 1);
+  const ss = getDb_(); ensureWeekSheet_(ss);
+  const canEdit = me.role === MANAGER_ROLE || me.role === '공무';
+  const items = weekRows_(ss).filter(function (w) { return w.end >= from && w.start <= to; }).map(function (w) {
+    return { id: w.id, start: w.start, end: w.end, kind: w.kind, site: w.site, text: w.text, pub: w.pub, urgent: w.urgent, by: w.by, at: w.at,
+      mine: canEdit && /^WK-\d{4}-\d{3,}$/.test(w.id) && (me.role === MANAGER_ROLE || w.by === me.name) };
+  });
+  return { ok: true, today: today, from: from, to: to, days: days, canEdit: canEdit, kinds: WEEK_KINDS, maxLines: WEEK_MAX_LINES, items: items, holidays: opsHolidays_() };
 }
 function delWeek_(req) {
   const g = expAuth_(req); if (g.err) return g.err;
