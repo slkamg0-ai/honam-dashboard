@@ -73,13 +73,14 @@
     if (!E.hwpx) { msg('한글 파일을 만드는 기능을 불러오지 못했습니다. 화면을 새로 고쳐 주세요.'); return; }
     busy = true; var old = b.textContent; b.disabled = true; b.textContent = '만드는 중…';
     var done = function (text, ok) { busy = false; b.disabled = false; b.textContent = old; msg(text, ok); };
-    var need = TPL ? Promise.resolve(TPL) : E.api('docNoTemplate', {}, 40000).then(function (r) { if (r && r.ok) TPL = { bytes: b64bytes(r.data), marks: r.marks }; return r && r.ok ? TPL : r; });
+    var need = TPL ? Promise.resolve(TPL) : E.api('docNoTemplate', {}, 40000).then(function (r) { if (r && r.ok) TPL = { bytes: b64bytes(r.data), marks: r.marks, fixed: r.fixed || [] }; return r && r.ok ? TPL : r; });
     need.then(function (t) {
       if (!t || !t.bytes) { if (E.authLost(t)) return; done(t && t.error === 'UNKNOWN_ACTION' ? '서버를 v2.36으로 배포하면 한글 공문을 받을 수 있습니다.' : (t && t.message) || '양식을 받지 못했습니다.'); return; }
       var d = String(x.date || '').split('-'), m = t.marks, edits = [{ find: m.no, put: '문서번호 : ' + x.docNo }];
       if (d.length === 3) edits.push({ find: m.date, put: '시행일자 : ' + d[0] + '년 ' + d[1] + '월 ' + d[2] + '일' });
       if (x.party) edits.push({ find: m.party, put: ' : ' + x.party });
       edits.push({ find: m.title, put: x.title });
+      t.fixed.forEach(function (f) { edits.push({ find: f.find, put: f.put }); }); // 발신 명의처럼 늘 바꿔 넣는 글자
       return E.hwpx.fill(t.bytes, edits).then(function (r) {
         var url = URL.createObjectURL(new Blob([r.bytes], { type: 'application/haansofthwpx' })), a = document.createElement('a');
         a.href = url; a.download = fileName(x); document.body.appendChild(a); a.click(); document.body.removeChild(a); setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
