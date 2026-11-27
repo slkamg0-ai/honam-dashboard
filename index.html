@@ -687,6 +687,12 @@ function gotoSite(no,fromMap){
  var s=S.filter(function(x){return String(x.no)===String(no)})[0];if(cur!=="all"&&s.grp!==cur){cur="all";chips();slist();resetView()}drawMap();
  var el=document.getElementById("c"+no);if(el){el.scrollIntoView({behavior:"smooth",block:"start"});el.classList.add("hl");setTimeout(function(){el.classList.remove("hl")},1600)}}
 chips();slist();inspBox();
+// ---- 직원용 ERP(착공내역·설계도면)에 다녀와도 보던 공구로 돌아오게 한다: 넘어가기 직전에 주소를 #site=번호 로 남기고, 그 주소로 열리면 「공구 위치」의 그 카드로 간다
+document.getElementById("slist").addEventListener("click",function(e){var a=e.target.closest?e.target.closest("a.erp"):null;if(!a)return;var m=/site=(\d+)/.exec(a.getAttribute("href")||"");if(m){try{history.replaceState(null,"","#site="+m[1])}catch(x){}}});
+function openHash(){var h=String(location.hash||""),m=/^#site=(\d{1,2})$/.exec(h);
+ if(m){if(S.some(function(x){return String(x.no)===m[1]})){gotoSite(m[1]);setTimeout(function(){var el=document.getElementById("c"+m[1]);if(el)el.scrollIntoView({block:"start"})},350)}return}
+ if(/^#(gantt|sites|permit)$/.test(h)){var b=nav.querySelector("[data-t="+h.slice(1)+"]");if(b)b.click()}}
+window.addEventListener("load",openHash);window.addEventListener("hashchange",openHash);
 var REG=["북부","장성","광주","순천·광양","곡성"],COST={},CNT={};
 S.forEach(function(s){COST[s.grp]=(COST[s.grp]||0)+s.cost;CNT[s.grp]=(CNT[s.grp]||0)+1});
 function mil(n){return Math.round(n/1e6).toLocaleString("ko-KR")}

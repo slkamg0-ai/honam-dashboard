@@ -300,6 +300,7 @@
   .site-pick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .site-pick label { font-weight: 800; font-size: 14px; }
   .site-pick select { flex: 1 1 220px; min-width: 0; min-height: 44px; font-size: 15px; font-weight: 700; }
+  .sboard { float: right; margin-right: 6px; font-size: 12.5px; font-weight: 600; padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 8px; color: #1e3a5f; background: #fff; text-decoration: none; }
   .slock { font-size: 11px; font-weight: 600; color: #64748b; border: 1px solid #cbd5e1; border-radius: 10px; padding: 1px 7px; vertical-align: middle; }
   .stabs button { font-size: 14px; padding: 8px 16px; }
   .stw { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid #e2e8f0; border-radius: 8px; }
@@ -390,6 +391,7 @@
       <button class="pri" id="btnLogin" type="submit">로그인</button>
       <div class="msg" id="loginMsg"></div>
       <p class="desc">PIN을 잊었거나 잠겼으면 현장소장에게 PIN 초기화를 요청하세요. 5번 틀리면 15분간 잠깁니다.</p>
+      <p class="desc">로그인은 이 기기에 유지됩니다. 여럿이 쓰는 기기에서는 다 쓴 뒤 「로그아웃」을 눌러 주세요.</p>
     </form>
 
     <form id="pPin" class="hide" autocomplete="off">
@@ -764,7 +766,7 @@
 
     <div id="vSite" class="hide">
       <div class="panel">
-        <h3>공구 자료 <small class="slock">직원 전용</small> <button class="sm" id="sBack" style="float:right">← 홈으로</button></h3>
+        <h3>공구 자료 <small class="slock">직원 전용</small> <button class="sm" id="sBack" style="float:right">← 홈으로</button><a class="sboard" id="sBoard" href="../#sites" title="공정 현황판의 이 공구 위치로 돌아갑니다">← 현황판</a></h3>
         <label for="sPick">공구(개소)</label><select id="sPick"></select>
         <div class="site-now" id="sInfo"></div>
         <div class="chips stabs"><button type="button" id="sTabBoq" class="sel">착공내역</button><button type="button" id="sTabDwg">설계도면</button></div>
@@ -906,8 +908,10 @@
   var me = null, token = '', pinMode = 'first', orgSetup = true;
   var $ = function (id) { return document.getElementById(id); };
 
-  function store(k, v) { try { if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); } catch (e) {} }
-  function load(k) { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  // 로그인 정보는 이 기기(localStorage)에 둔다 — 탭을 새로 열거나 현황판에서 넘어와도 다시 로그인하지 않는다(현장소장 결정 2026-11-27, 모든 기기).
+  // 서버가 인정하는 시간(6시간)이 지나거나 「로그아웃」을 누르면 끝난다. 예전 방식(탭 안에만 보관)으로 남아 있던 것은 그대로 이어받는다.
+  function store(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) {} try { sessionStorage.removeItem(k); } catch (e) {} }
+  function load(k) { var v = ''; try { v = localStorage.getItem(k) || ''; } catch (e) {} if (!v) { try { v = sessionStorage.getItem(k) || ''; if (v) localStorage.setItem(k, v); } catch (e) {} } return v; }
   function lastId(v) { try { if (v === undefined) return localStorage.getItem(LAST_ID_KEY) || ''; localStorage.setItem(LAST_ID_KEY, v); } catch (e) { return ''; } }
 
   // ── 서버 호출: 항상 끝이 난다 (성공 / 실패 / 시간초과) ──
@@ -1046,6 +1050,8 @@
   document.addEventListener('click', function (e) { if (!$('menu').classList.contains('hide') && !$('menu').contains(e.target)) setMenu(false); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('menu').classList.contains('hide')) { setMenu(false); $('btnMenu').focus(); } });
 
+  // 다른 탭에서 로그아웃하면 이 탭도 로그인 화면으로 간다
+  window.addEventListener('storage', function (ev) { if (ev.key === TOKEN_KEY && !ev.newValue && me) toLogin('다른 창에서 로그아웃했습니다.', true); });
   $('btnLogout').onclick = function () { var t = token; toLogin('로그아웃했습니다.', true); api('logout', { token: t }, 8000); };
 
   // ── 직원 관리 ──

@@ -43,6 +43,8 @@
       load(Number($('sPick').value));
     });
   }
+  // 현황판의 이 공구 카드로 돌아가는 단추(v2.41). 현황판은 #site=번호 로 열면 「공구 위치」 탭의 그 카드로 간다.
+  function board(no) { var a = $('sBoard'); a.href = no ? '../#site=' + no : '../#sites'; a.textContent = no ? '← 현황판 ' + no + '번' : '← 현황판'; }
   function fillPick() {
     var p = $('sPick'); if (p.options.length) return;
     M.sites.forEach(function (s) {
@@ -69,7 +71,7 @@
       if (my !== seq) return;
       if (E.authLost(r)) return;
       if (!r || !r.ok) { setMsg((r && r.message) || '공구 자료를 불러오지 못했습니다.'); return; }
-      D = r; setMsg(''); render();
+      D = r; setMsg(''); render(); board(r.no);
     });
   }
 
@@ -190,6 +192,6 @@
   E.onLeave.push(function () {
     Object.keys(IMG).forEach(function (k) { try { URL.revokeObjectURL(IMG[k]); } catch (e) { /* 무시 */ } });
     IMG = {}; D = null; M = null; grp = ''; curSeq = 0; zoom = 1; seq++; iseq++;
-    $('sPick').textContent = ''; $('sItems').textContent = ''; $('sDwgList').textContent = ''; $('sView').textContent = ''; $('sInfo').textContent = ''; $('sSearch').value = ''; setMsg('');
+    $('sPick').textContent = ''; $('sItems').textContent = ''; $('sDwgList').textContent = ''; $('sView').textContent = ''; $('sInfo').textContent = ''; $('sSearch').value = ''; setMsg(''); board(0);
   });
 })();
