@@ -1,5 +1,6 @@
 /**
  * HN28 현장 ERP v2 — 서버 (Apps Script)  1단계 로그인·직원 관리 / 2단계 경비 입력·결재·문서번호·영수증 / 3단계 월 마감·누락분 / 4단계 작업일보
+ *  v2.40: 한글 공문 양식의 발신 명의를 다시 「대표이사 박해림」으로(현장소장 지시 2026-11-27) — 양식 v4(v3에서 발신 명의만 바꾼 것)로 교체
  *  v2.39: 한글 공문 양식을 현장소장이 확정한 최종 양식(v3, 호남-공문-2026-102를 바탕으로 내용만 비운 것)으로 바꿈 — 발신 명의·「귀 단」 문구가 양식에 들어 있어 DOCNO_FIXED는 비움
  *  v2.38: 공문 번호 받기에 붙임(첨부 자료 제목) 칸 — 받은 한글 공문의 붙임 줄에 제목이 적힌다(setDocNoAttach로 나중에 고침). 홈 「업무 메뉴」를 맨 위로
  *  v2.37: 한글 공문 양식의 맨 아래 발신 명의를 「대표이사 박해림」에서 「현장대리인 임석인」으로 바꿔 넣는다(DOCNO_FIXED — 양식 파일은 그대로 둔다)
@@ -89,7 +90,7 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.39' }; }
+function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.40' }; }
 
 function route_(req) {
   const t0 = Date.now();
@@ -4251,10 +4252,10 @@ function sentDocNo_(req) {
 
 // ── v2.36: 번호가 들어간 한글 공문 양식 ──
 // 대외 제출 공문 양식(호남-공문-2026-004 양식에서 내용만 비운 것). 회사 주소·대표자·직인 그림이 들어 있어 공개 저장소에 두지 않고 드라이브에서 읽는다.
-const DOCNO_TEMPLATE_ID = '1KxZaIvyiu_1w52fQHTlbwrspIH8CF2gR'; // _템플릿·자동화\동우_공문양식_v3(대외제출용)_2026-11-27.hwpx (v2는 1_-Bd7IkspAOyG0AOQBvWZmCwU-Z1_SEu, 그대로 보관)
+const DOCNO_TEMPLATE_ID = '1jbHGnnJisyI7h1DF4nnCEk7xZXXXljno'; // _템플릿·자동화\동우_공문양식_v4(대외제출용)_2026-11-27.hwpx — 발신 명의 대표이사 박해림 (v3 1KxZaIvyiu_1w52fQHTlbwrspIH8CF2gR 현장대리인 임석인, v2 1_-Bd7IkspAOyG0AOQBvWZmCwU-Z1_SEu, 둘 다 그대로 보관)
 // 양식 안에서 바꿔 넣을 자리(양식에 딱 한 번 나오는 글자). 양식을 바꾸면 여기도 맞춘다.
 // 양식을 받을 때마다 늘 바꿔 넣는 글자(현장소장 지시 2026-11-27: 발신 명의는 현장대리인). 드라이브의 양식 파일은 고치지 않는다.
-const DOCNO_FIXED = []; // v3 양식에는 「현장대리인 임 석 인」이 이미 들어 있다. (v2 양식을 쓸 때는 대표이사→현장대리인, 박 해 림→임 석 인을 넣었다)
+const DOCNO_FIXED = []; // v4 양식에는 발신 명의 「대표이사 박 해 림」이 이미 들어 있다. 명의를 바꿀 때는 양식 파일을 새 판으로 만들거나 여기에 {find, put}을 넣는다
 // title은 제목 줄 전체를 찾아 「titlePre + 적은 제목」으로 바꾼다(제목 뒤에 「제출의 건」을 붙이지 않는다 — 최종 양식 기준).
 const DOCNO_TITLE_PRE = '제   목 : “호남고속선 정읍~광주송정 등 28개소 재해예방공사” ';
 const DOCNO_MARKS = { no: '문서번호 : 호남-공문-2026-', date: '시행일자 : 2026년 11월    일', party: ' : 책임건설사업관리기술인', title: DOCNO_TITLE_PRE + 'ㅇㅇㅇ', titlePre: DOCNO_TITLE_PRE, attach: '◆ 붙임 : ㅇㅇㅇ 1부.  끝.' };
