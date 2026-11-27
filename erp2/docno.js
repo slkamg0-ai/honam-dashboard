@@ -114,7 +114,7 @@
       var d = String(x.date || '').split('-'), m = t.marks, edits = [{ find: m.no, put: '문서번호 : ' + x.docNo }];
       if (d.length === 3) edits.push({ find: m.date, put: '시행일자 : ' + d[0] + '년 ' + d[1] + '월 ' + d[2] + '일' });
       if (x.party) edits.push({ find: m.party, put: ' : ' + x.party });
-      edits.push({ find: m.title, put: x.title });
+      edits.push({ find: m.title, put: (m.titlePre || '') + x.title });
       if (m.attach && x.attach && x.attach.length) edits.push({ find: m.attach, lines: attText(x.attach) });
       t.fixed.forEach(function (f) { edits.push({ find: f.find, put: f.put }); }); // 발신 명의처럼 늘 바꿔 넣는 글자
       return E.hwpx.fill(t.bytes, edits).then(function (r) {
