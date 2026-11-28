@@ -1,5 +1,6 @@
 /**
  * HN28 현장 ERP v2 — 서버 (Apps Script)  1단계 로그인·직원 관리 / 2단계 경비 입력·결재·문서번호·영수증 / 3단계 월 마감·누락분 / 4단계 작업일보
+ *  v2.42: 「차량운행일지」 — 업무용 개인차량 주유비 지원 기록(listMileage/saveMileage/deleteMileage), 단가 설정(리터당단가÷기준연비, 현장소장만 saveMileCfg), 월마감(closeMileMonth/reopenMileMonth·mileMonthSummary). 시트 '차량운행'·'차량단가설정'·'차량마감' 새로 추가(기존 시트는 그대로)
  *  v2.40: 한글 공문 양식의 발신 명의를 다시 「대표이사 박해림」으로(현장소장 지시 2026-11-27) — 양식 v4(v3에서 발신 명의만 바꾼 것)로 교체
  *  v2.39: 한글 공문 양식을 현장소장이 확정한 최종 양식(v3, 호남-공문-2026-102를 바탕으로 내용만 비운 것)으로 바꿈 — 발신 명의·「귀 단」 문구가 양식에 들어 있어 DOCNO_FIXED는 비움
  *  v2.38: 공문 번호 받기에 붙임(첨부 자료 제목) 칸 — 받은 한글 공문의 붙임 줄에 제목이 적힌다(setDocNoAttach로 나중에 고침). 홈 「업무 메뉴」를 맨 위로
@@ -55,6 +56,7 @@ function setup() {
   const sh = ensureUsersSheet_(ss);
   ensureSheet_(ss, SHEET_AUDIT, ['시각', '로그인ID', '동작', '결과']);
   ensureExpSheet_(ss); ensureSheet_(ss, SHEET_SEQ, ['키', '마지막번호']); ensureCloseSheet_(ss); ensureOpsSheet_(ss); ensureHqSheet_(ss); ensureDocSheet_(ss);
+  ensureMileSheet_(ss); ensureMileCfgSheet_(ss); ensureMileCloseSheet_(ss);
   receiptRoot_(); // 영수증 폴더를 만들면서 드라이브 권한 승인을 받는다
   const rows = readUsers_(sh);
   const made = [];
@@ -90,7 +92,7 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.40' }; }
+function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.42' }; }
 
 function route_(req) {
   const t0 = Date.now();
@@ -183,6 +185,14 @@ function route_(req) {
       case 'linkConfirm': out = linkConfirm_(req); break;
       case 'hazList': out = hazList_(req); break;
       case 'hazSave': out = hazSave_(req); break;
+      case 'mileCfg': out = mileCfgPublic_(req); break;
+      case 'saveMileCfg': out = saveMileCfg_(req); break;
+      case 'listMileage': out = listMileage_(req); break;
+      case 'saveMileage': out = saveMileage_(req); break;
+      case 'deleteMileage': out = deleteMileage_(req); break;
+      case 'mileMonthSummary': out = mileMonthSummary_(req); break;
+      case 'closeMileMonth': out = closeMileMonth_(req); break;
+      case 'reopenMileMonth': out = reopenMileMonth_(req); break;
       default: out = fail_('UNKNOWN_ACTION', '알 수 없는 요청입니다.');
     }
   } catch (err) {
@@ -1863,6 +1873,280 @@ function reopenMonth_(req) {
     if (hqState_(ym).state) ensureHqSheet_(ss).appendRow([ym, '취소', me.name, nowStr_(), '마감 해제로 초기화']);
     audit_(me.id, '마감해제', ym + ' / ' + reason);
     return { ok: true, closed: closedMonths_(true) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ───────────────────────────── 차량운행일지 (개인차량 주유비 지원, v2.42) ─────────────────────────────
+// 직원이 날짜·출발/도착 계기판을 적으면 주행거리·지원금액이 서버에서 계산되어 그대로 저장된다(수식이 아니라 값으로 저장).
+// 단가는 '차량단가설정' 시트의 리터당단가÷기준연비를 10원 단위로 반올림한 값(현장소장만 수정). 월마감은 경비 마감과 같은 방식(연월별 마지막 줄).
+const SHEET_MILE = '차량운행';
+const SHEET_MILE_CFG = '차량단가설정';
+const SHEET_MILE_CLOSE = '차량마감';
+const MILE_FIELDS = [['id', 'ID'], ['date', '날짜'], ['authorId', '작성자ID'], ['author', '작성자'], ['plate', '차량번호'], ['purpose', '용무'],
+  ['from', '출발지'], ['to', '도착지'], ['startOdo', '출발계기판'], ['endOdo', '도착계기판'], ['km', '주행거리'], ['rate', '단가'], ['amount', '지원금액'],
+  ['status', '상태'], ['created', '작성일시'], ['updated', '수정일시']];
+const MILE_HEADERS = MILE_FIELDS.map(function (f) { return f[1]; });
+const MST = { DONE: '등록', DEL: '삭제' };
+const MILE_CFG_DEFAULT = { literPrice: 1830, econ: 10 }; // 리터당 단가(원/L) · 기준연비(km/L) — 2026-11-28 현장소장 확인값
+
+function ensureMileSheet_(ss) {
+  let sh = ss.getSheetByName(SHEET_MILE);
+  if (!sh) {
+    sh = ss.insertSheet(SHEET_MILE);
+    sh.getRange(1, 1, sh.getMaxRows(), MILE_HEADERS.length).setNumberFormat('@');
+    sh.getRange(1, 1, 1, MILE_HEADERS.length).setValues([MILE_HEADERS]);
+  }
+  return sh;
+}
+
+function ensureMileCfgSheet_(ss) {
+  let sh = ss.getSheetByName(SHEET_MILE_CFG);
+  if (!sh) {
+    sh = ss.insertSheet(SHEET_MILE_CFG);
+    sh.getRange(1, 1, 1, 4).setValues([['키', '값', '수정일시', '수정자']]);
+    sh.getRange(2, 1, 2, 4).setValues([['리터당단가', String(MILE_CFG_DEFAULT.literPrice), nowStr_(), '(초기값)'], ['기준연비', String(MILE_CFG_DEFAULT.econ), nowStr_(), '(초기값)']]);
+  }
+  return sh;
+}
+
+function ensureMileCloseSheet_(ss) {
+  let sh = ss.getSheetByName(SHEET_MILE_CLOSE);
+  if (!sh) {
+    sh = ss.insertSheet(SHEET_MILE_CLOSE);
+    sh.getRange(1, 1, sh.getMaxRows(), CLOSE_HEADERS.length).setNumberFormat('@');
+    sh.getRange(1, 1, 1, CLOSE_HEADERS.length).setValues([CLOSE_HEADERS]);
+  }
+  return sh;
+}
+
+function mileCfg_() {
+  const sh = ensureMileCfgSheet_(getDb_());
+  const last = sh.getLastRow();
+  const cfg = { literPrice: MILE_CFG_DEFAULT.literPrice, econ: MILE_CFG_DEFAULT.econ, updated: '', by: '' };
+  if (last >= 2) {
+    sh.getRange(2, 1, last - 1, 4).getValues().forEach(function (r) {
+      if (String(r[0]) === '리터당단가') { cfg.literPrice = Number(r[1]) || cfg.literPrice; cfg.updated = String(r[2] || ''); cfg.by = String(r[3] || ''); }
+      if (String(r[0]) === '기준연비') cfg.econ = Number(r[1]) || cfg.econ;
+    });
+  }
+  cfg.rate = Math.max(10, Math.round(cfg.literPrice / cfg.econ / 10) * 10);
+  return cfg;
+}
+
+function mileCfgPublic_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const c = mileCfg_();
+  return { ok: true, literPrice: c.literPrice, econ: c.econ, rate: c.rate, updated: c.updated, by: c.by, canEdit: g.s.role === MANAGER_ROLE };
+}
+
+/** req: { token, literPrice, econ } — 현장소장만. */
+function saveMileCfg_(req) {
+  const g = requireManager_(req); if (g.err) return g.err;
+  const lp = Number(req.literPrice), ec = Number(req.econ);
+  if (!isFinite(lp) || lp < 500 || lp > 5000) return fail_('PARAM', '리터당 단가는 500~5,000원 사이로 입력해 주세요.');
+  if (!isFinite(ec) || ec < 3 || ec > 30) return fail_('PARAM', '기준 연비는 3~30km/L 사이로 입력해 주세요.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = ensureMileCfgSheet_(getDb_());
+    const last = sh.getLastRow();
+    const at = nowStr_();
+    const rows = last >= 2 ? sh.getRange(2, 1, last - 1, 4).getValues() : [];
+    let lpRow = 0, ecRow = 0;
+    rows.forEach(function (r, i) { if (String(r[0]) === '리터당단가') lpRow = i + 2; if (String(r[0]) === '기준연비') ecRow = i + 2; });
+    if (lpRow) sh.getRange(lpRow, 2, 1, 3).setValues([[String(Math.round(lp)), at, g.s.name]]); else sh.appendRow(['리터당단가', String(Math.round(lp)), at, g.s.name]);
+    if (ecRow) sh.getRange(ecRow, 2, 1, 3).setValues([[String(ec), at, g.s.name]]); else sh.appendRow(['기준연비', String(ec), at, g.s.name]);
+    audit_(g.s.id, '차량단가수정', '리터당단가 ' + Math.round(lp) + '원 · 기준연비 ' + ec + 'km/L');
+    return { ok: true, cfg: mileCfg_() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function mileRows_(sh) {
+  const last = sh.getLastRow();
+  if (last < 2) return [];
+  return sh.getRange(2, 1, last - 1, MILE_HEADERS.length).getValues().map(function (r, i) {
+    const o = { _row: i + 2 };
+    MILE_FIELDS.forEach(function (f, k) { o[f[0]] = r[k] === null || r[k] === undefined ? '' : String(r[k]); });
+    return o;
+  });
+}
+
+function mileWrite_(sh, o, rowNo) {
+  o.updated = nowStr_();
+  const arr = MILE_FIELDS.map(function (f) { return o[f[0]] === undefined || o[f[0]] === null ? '' : String(o[f[0]]); });
+  const row = rowNo || (sh.getLastRow() + 1);
+  sh.getRange(row, 1, 1, MILE_HEADERS.length).setNumberFormat('@');
+  sh.getRange(row, 1, 1, MILE_HEADERS.length).setValues([arr]);
+  o._row = row;
+}
+
+function mileFind_(sh, id) {
+  const rows = mileRows_(sh);
+  for (let i = 0; i < rows.length; i++) if (rows[i].id === id && rows[i].status !== MST.DEL) return rows[i];
+  return null;
+}
+
+function milePublic_(o) {
+  return {
+    id: o.id, date: o.date, authorId: o.authorId, author: o.author, plate: o.plate, purpose: o.purpose, from: o.from, to: o.to,
+    startOdo: Number(o.startOdo) || 0, endOdo: Number(o.endOdo) || 0, km: Number(o.km) || 0, rate: Number(o.rate) || 0, amount: Number(o.amount) || 0,
+    created: o.created, updated: o.updated
+  };
+}
+
+function mileClosedMonths_() {
+  const sh = ensureMileCloseSheet_(getDb_());
+  const last = sh.getLastRow();
+  if (last < 2) return [];
+  const latest = {};
+  sh.getRange(2, 1, last - 1, CLOSE_HEADERS.length).getValues().forEach(function (r) { latest[String(r[0])] = r; });
+  return Object.keys(latest).sort().filter(function (ym) { return String(latest[ym][1]) === '마감'; }).map(function (ym) {
+    const r = latest[ym];
+    return { ym: ym, by: String(r[2]), at: String(r[3]), count: Number(r[4]) || 0, total: Number(r[5]) || 0 };
+  });
+}
+function mileIsClosed_(ym) { return mileClosedMonths_().some(function (c) { return c.ym === ym; }); }
+
+/** 차량운행 항목 확인. */
+function mileValidate_(p) {
+  const v = {};
+  v.date = cleanText_(p.date, 10);
+  if (!validDate_(v.date)) return { err: fail_('PARAM', '날짜를 올바르게 입력해 주세요.') };
+  if (v.date > nowStr_().slice(0, 10)) return { err: fail_('PARAM', '오늘 이후 날짜는 입력할 수 없습니다.') };
+  if (v.date < '2026-01-01') return { err: fail_('PARAM', '날짜가 너무 오래되었습니다. 날짜를 확인해 주세요.') };
+  v.plate = cleanText_(p.plate, 20);
+  v.purpose = cleanText_(p.purpose, 100);
+  if (v.purpose.length < 2) return { err: fail_('PARAM', '용무(출장 목적)를 입력해 주세요.') };
+  v.from = cleanText_(p.from, 60);
+  v.to = cleanText_(p.to, 60);
+  const s = intOrNull_(p.startOdo), e = intOrNull_(p.endOdo);
+  if (s === null || e === null) return { err: fail_('PARAM', '출발·도착 계기판(km)을 숫자로 입력해 주세요.') };
+  if (e <= s) return { err: fail_('PARAM', '도착 계기판은 출발 계기판보다 커야 합니다.') };
+  const km = e - s;
+  if (km > 600) return { err: fail_('PARAM', '한 번 주행거리가 600km를 넘습니다. 계기판 값을 확인해 주세요.') };
+  v.startOdo = s; v.endOdo = e; v.km = km;
+  return { v: v };
+}
+
+function listMileage_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s;
+  const sh = ensureMileSheet_(getDb_());
+  const rows = mileRows_(sh).filter(function (o) { return o.status !== MST.DEL; });
+  const ym = /^\d{4}-\d{2}$/.test(String(req.month || '')) ? String(req.month) : nowStr_().slice(0, 7);
+  const all = me.role === MANAGER_ROLE && req.all;
+  let out = rows.filter(function (o) { return o.date.slice(0, 7) === ym && (all || o.authorId === me.id); });
+  out.sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (a.id < b.id ? 1 : -1); });
+  const cfg = mileCfg_();
+  return { ok: true, items: out.map(milePublic_), closed: mileClosedMonths_(), rate: cfg.rate, canSeeAll: me.role === MANAGER_ROLE, all: !!all, month: ym };
+}
+
+/** req: { token, date, plate, purpose, from, to, startOdo, endOdo } */
+function saveMileage_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s;
+  const chk = mileValidate_(req); if (chk.err) return chk.err;
+  const v = chk.v;
+  if (mileIsClosed_(v.date.slice(0, 7))) return fail_('STATE', v.date.slice(0, 7) + '은(는) 이미 마감된 달입니다. 현장소장에게 마감 해제를 요청해 주세요.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = ensureMileSheet_(getDb_());
+    const cfg = mileCfg_();
+    const amount = v.km * cfg.rate;
+    const ym = v.date.slice(0, 7).replace('-', '');
+    const o = {
+      id: 'MIL-' + ym + '-' + pad_(nextSeq_('MIL:' + ym), 4), date: v.date, authorId: me.id, author: me.name, plate: v.plate, purpose: v.purpose,
+      from: v.from, to: v.to, startOdo: String(v.startOdo), endOdo: String(v.endOdo), km: String(v.km), rate: String(cfg.rate), amount: String(amount),
+      status: MST.DONE, created: nowStr_()
+    };
+    mileWrite_(sh, o, null);
+    audit_(me.id, '차량운행등록', o.id + ' / ' + v.date + ' / ' + v.km + 'km / ' + amount + '원');
+    return { ok: true, item: milePublic_(o) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** req: { token, id } — 쓴 사람 또는 현장소장만, 마감 전인 달만. */
+function deleteMileage_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = ensureMileSheet_(getDb_());
+    const o = mileFind_(sh, String(req.id || ''));
+    if (!o) return fail_('NOT_FOUND', '없는 기록입니다.');
+    if (o.authorId !== me.id && me.role !== MANAGER_ROLE) return fail_('FORBIDDEN', '본인이 쓴 기록 또는 현장소장만 지울 수 있습니다.');
+    if (mileIsClosed_(o.date.slice(0, 7))) return fail_('STATE', '이미 마감된 달의 기록은 지울 수 없습니다.');
+    o.status = MST.DEL;
+    mileWrite_(sh, o, o._row);
+    audit_(me.id, '차량운행삭제', o.id);
+    return { ok: true };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** 연월별 인원 합계(현장소장만). */
+function mileMonthSummary_(req) {
+  const g = requireManager_(req); if (g.err) return g.err;
+  const ym = /^\d{4}-\d{2}$/.test(String(req.month || '')) ? String(req.month) : nowStr_().slice(0, 7);
+  const rows = mileRows_(ensureMileSheet_(getDb_())).filter(function (o) { return o.status !== MST.DEL && o.date.slice(0, 7) === ym; });
+  const by = {};
+  rows.forEach(function (o) {
+    const k = o.authorId;
+    by[k] = by[k] || { name: o.author, km: 0, amount: 0, count: 0 };
+    by[k].km += Number(o.km) || 0; by[k].amount += Number(o.amount) || 0; by[k].count += 1;
+  });
+  const total = rows.reduce(function (a, o) { return a + (Number(o.amount) || 0); }, 0);
+  return {
+    ok: true, ym: ym, count: rows.length, totalKm: rows.reduce(function (a, o) { return a + (Number(o.km) || 0); }, 0), total: total,
+    byPerson: Object.keys(by).map(function (k) { return by[k]; }).sort(function (a, b) { return b.amount - a.amount; }),
+    closed: mileClosedMonths_(), cfg: mileCfg_()
+  };
+}
+
+/** 월 마감(현장소장만). 그 달의 모든 운행 기록을 확정하고, 마감 뒤에는 그 달 기록을 새로 쓰거나 지울 수 없다. */
+function closeMileMonth_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s;
+  if (me.role !== MANAGER_ROLE) return fail_('FORBIDDEN', '현장소장만 월 마감을 할 수 있습니다.');
+  const ym = String(req.ym || '');
+  if (!/^\d{4}-\d{2}$/.test(ym) || ym < '2026-01' || ym > nowStr_().slice(0, 7)) return fail_('PARAM', '마감할 달을 올바르게 선택해 주세요.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    if (mileIsClosed_(ym)) return fail_('STATE', ym + '은(는) 이미 마감되었습니다.');
+    const rows = mileRows_(ensureMileSheet_(getDb_())).filter(function (o) { return o.status !== MST.DEL && o.date.slice(0, 7) === ym; });
+    const total = rows.reduce(function (a, o) { return a + (Number(o.amount) || 0); }, 0);
+    ensureMileCloseSheet_(getDb_()).appendRow([ym, '마감', me.name, nowStr_(), String(rows.length), String(total), '']);
+    audit_(me.id, '차량운행월마감', ym + ' / ' + rows.length + '건 ' + total + '원');
+    return { ok: true, closed: mileClosedMonths_(), count: rows.length, total: total };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function reopenMileMonth_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s;
+  if (me.role !== MANAGER_ROLE) return fail_('FORBIDDEN', '현장소장만 마감을 해제할 수 있습니다.');
+  const ym = String(req.ym || '');
+  const reason = cleanText_(req.reason, 200);
+  if (reason.length < 2) return fail_('PARAM', '마감을 해제하는 사유를 적어 주세요.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    if (!mileIsClosed_(ym)) return fail_('STATE', ym + '은(는) 마감된 달이 아닙니다.');
+    ensureMileCloseSheet_(getDb_()).appendRow([ym, '해제', me.name, nowStr_(), '', '', reason]);
+    audit_(me.id, '차량운행마감해제', ym + ' / ' + reason);
+    return { ok: true, closed: mileClosedMonths_() };
   } finally {
     lock.releaseLock();
   }
