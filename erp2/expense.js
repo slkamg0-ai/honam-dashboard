@@ -160,7 +160,7 @@
   }
   $('tileExp').onclick = openList;
   E.openItem = E.openItem || {};
-  E.openItem.exp = function (id) { filter = 'queue'; pendingId = String(id || ''); openList(); };
+  E.openItem.exp = function (id, opt) { opt = opt || {}; filter = opt.filter || 'queue'; if (opt.month) month = opt.month; pendingId = String(id || ''); openList(); };
   $('xBack').onclick = function () { E.showView('vHome'); refreshBadge(); };
 
   function buildFilters() {

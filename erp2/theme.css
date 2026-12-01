@@ -136,6 +136,11 @@ a, .kv a { color: var(--acc-t); }
 .tk.late { box-shadow: inset 3px 0 0 var(--bad); } .tk.soon { box-shadow: inset 3px 0 0 var(--warn); }
 .apv-i .b .go2 { background: var(--acc); box-shadow: none; } .apv-i .b .go2.arm { background: var(--go); }
 .apv-jeol { margin: 0 0 10px; } .apv-jeol button { width: 100%; }
+.ck .items { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.ckitem { all: unset; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 6px; background: #fff; border: 1px solid var(--line); font-size: 13px; }
+.ckitem:hover { background: var(--acc-s); border-color: var(--acc); }
+.ckitem-l { font-weight: 500; }
+.ckitem-s { color: var(--ink3); font-size: 12px; text-align: right; }
 .og.mgr { border-color: var(--acc); background: var(--acc-s); }
 .tile { border-color: var(--line2); color: var(--ink2); font-weight: 500; }
 .tile.on { background: var(--card); border: 1px solid var(--line); color: var(--ink); }

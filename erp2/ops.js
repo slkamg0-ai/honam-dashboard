@@ -77,7 +77,18 @@
   }
   $('tileOps').onclick = openList;
   E.openItem = E.openItem || {};
-  E.openItem.ops = function (id) { filter = 'queue'; pendingId = String(id || ''); openList(); };
+  E.openItem.ops = function (id, opt) { opt = opt || {}; filter = opt.filter || 'queue'; if (opt.month) month = opt.month; pendingId = String(id || ''); openList(); };
+  /** v2.43: 월마감 점검에서 「일보가 없는 날」을 눌렀을 때 그 날짜로 바로 새 작업일보를 쓴다. */
+  E.newOpsFor = function (date) {
+    E.showView('vOps'); pane('list');
+    M = null;
+    withMaster(function () {
+      month = date ? date.slice(0, 7) : M.today.slice(0, 7);
+      $('oMonth').value = month; closedList = M.closed || []; filter = 'all'; buildFilters(); load();
+      openForm(null);
+      if (date) $('oDate').value = date;
+    }, 'oMsg');
+  };
   $('oBack').onclick = function () { E.showView('vHome'); refreshBadge(); };
 
   function buildFilters() {

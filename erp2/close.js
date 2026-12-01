@@ -58,6 +58,35 @@
     var d = el('div'); d.appendChild(el('div', 'l', l)); var vv = el('div', 'v', v); if (color) vv.style.color = color; d.appendChild(vv); d.appendChild(el('div', 's', s)); return d;
   }
 
+  // v2.43: 점검 항목에 걸린 경비·작업일보·날짜를 눌러서 바로 확인·처리하러 간다("확인할 수 없어 불편하다"는 지적 반영)
+  function itemRow(label, sub, onClick) {
+    var b = el('button', 'ckitem', ''); b.type = 'button';
+    b.appendChild(el('span', 'ckitem-l', label));
+    if (sub) b.appendChild(el('span', 'ckitem-s', sub));
+    b.onclick = onClick;
+    return b;
+  }
+  function checkList(c, d) {
+    if (!c.list || !c.list.length) return null;
+    var box = el('div', 'items');
+    if (c.kind === 'exp') {
+      c.list.forEach(function (e) {
+        box.appendChild(itemRow(e.date + ' · ' + (e.docNo || e.id) + ' · ' + X.won(e.total), (e.vendor || e.memo || '') + ' · ' + e.status + (e.author ? ' · ' + e.author : ''),
+          function () { E.openItem.exp(e.id, { filter: 'all', month: d.ym }); }));
+      });
+    } else if (c.kind === 'ops') {
+      c.list.forEach(function (o) {
+        box.appendChild(itemRow(o.date + ' · ' + (Number(o.site) ? X.siteLabel(d.master, o.site).split(' · ')[0] : '공통') + ' · ' + o.status, (o.author ? o.author + ' · ' : '') + (o.kind || ''),
+          function () { E.openItem.ops(o.id, { filter: 'all', month: d.ym }); }));
+      });
+    } else if (c.kind === 'date') {
+      c.list.forEach(function (dt) {
+        box.appendChild(itemRow(X.mmdd(dt), '작업일보 쓰기', function () { E.newOpsFor(dt); }));
+      });
+    } else return null;
+    return box;
+  }
+
   function render() {
     var sum = $('cSummary'), box = $('cChecks'); sum.textContent = ''; box.textContent = '';
     show('cLock', false);
@@ -72,7 +101,9 @@
     sum.appendChild(card('작업일보 (확인완료)', d.ops.length + '건', '출역 연인원 ' + d.opsTotals.people + '명' + (d.opsPending.length ? ' · 확인 전 ' + d.opsPending.length + '건' : '')));
     sum.appendChild(card('승인 전 경비', d.pendingItems.length + '건', d.pendingItems.length ? '엑셀에 들어가지 않음' : '모두 승인됨'));
     d.checks.forEach(function (c) {
-      var k = el('div', 'ck k-' + (c.level === 'mute' ? 'info' : c.level)); k.appendChild(el('div', 't', c.title)); if (c.detail) k.appendChild(el('div', 'd', c.detail)); box.appendChild(k);
+      var k = el('div', 'ck k-' + (c.level === 'mute' ? 'info' : c.level)); k.appendChild(el('div', 't', c.title)); if (c.detail) k.appendChild(el('div', 'd', c.detail));
+      var il = checkList(c, d); if (il) k.appendChild(il);
+      box.appendChild(k);
     });
     if (d.closed) {
       var ll = $('cLock'); ll.textContent = d.ym + ' 마감됨 · ' + d.closed.by + ' · ' + d.closed.at + ' — 이 달 청구분의 검토·승인은 막혀 있습니다. 늦게 나온 영수증은 누락분으로 다음 달에 올립니다.'; show('cLock', true);

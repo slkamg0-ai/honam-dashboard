@@ -73,7 +73,7 @@
     var common = { supply: sum(siteMap[0] || [], 'supply'), cnt: (siteMap[0] || []).length, days: opsBySite[0] ? Object.keys(opsBySite[0].dates).length : 0, people: opsBySite[0] ? opsBySite[0].people : 0 };
 
     var checks = [];
-    var add = function (level, title, detail) { checks.push({ level: level, title: title, detail: detail || '' }); };
+    var add = function (level, title, detail, extra) { var c = { level: level, title: title, detail: detail || '' }; if (extra) { c.kind = extra.kind; c.list = extra.list; } checks.push(c); };
     if (closed) add('info', ym + ' 마감됨 (' + closed.by + ', ' + closed.at + ')', '이 달 승인·검토 처리는 막혀 있습니다. 고쳐야 하면 현장소장이 사유를 적고 마감을 해제해야 합니다.');
     if (closed && (closed.count !== items.length || closed.total !== totals.total)) {
       add('bad', '마감 뒤에 승인 자료가 바뀌었습니다', '마감할 때 ' + closed.count + '건 ' + won(closed.total) + ' → 지금 ' + items.length + '건 ' + won(totals.total) + '. 마감 해제 후 다시 마감했는지 확인하세요.');
@@ -81,18 +81,18 @@
     if (late.length) add('info', '전월 누락분 ' + late.length + '건 포함 (' + won(sum(late, 'total')) + ')', '마감된 달에 영수증이 늦게 나온 경비입니다. 사용일은 그대로이고, 이 달 지불요청에 「누락분」으로 표시되어 합산됩니다.');
     if (!all.length) add('mute', '이 달에는 청구할 경비가 없습니다', '승인된 경비도, 진행 중인 경비도 없습니다.');
     if (pendingItems.length) {
-      add('warn', '승인이 끝나지 않은 경비 ' + pendingItems.length + '건', Object.keys(pendBy).map(function (k) { return k + ' ' + pendBy[k] + '건'; }).join(' · ') + ' — 엑셀에는 승인된 경비만 들어갑니다. 이 달에 청구하려면 마감 전에 승인을 마치세요.');
+      add('warn', '승인이 끝나지 않은 경비 ' + pendingItems.length + '건', Object.keys(pendBy).map(function (k) { return k + ' ' + pendBy[k] + '건'; }).join(' · ') + ' — 엑셀에는 승인된 경비만 들어갑니다. 이 달에 청구하려면 마감 전에 승인을 마치세요.', { kind: 'exp', list: pendingItems });
     } else if (all.length) add('ok', '이 달 경비가 모두 승인되었습니다', '경비 ' + items.length + '건 점검');
-    if (noRec.length) add('warn', '영수증 사진 없이 승인된 경비 ' + noRec.length + '건 (' + won(sum(noRec, 'total')) + ')', noRec.slice(0, 6).map(function (e) { return e.docNo + '(' + (e.noReceipt || '사유 없음') + ')'; }).join(', ') + (noRec.length > 6 ? ' 외 ' + (noRec.length - 6) + '건' : '') + ' — 본사 제출 전에 사유를 정리하세요.');
+    if (noRec.length) add('warn', '영수증 사진 없이 승인된 경비 ' + noRec.length + '건 (' + won(sum(noRec, 'total')) + ')', noRec.slice(0, 6).map(function (e) { return e.docNo + '(' + (e.noReceipt || '사유 없음') + ')'; }).join(', ') + (noRec.length > 6 ? ' 외 ' + (noRec.length - 6) + '건' : '') + ' — 본사 제출 전에 사유를 정리하세요.', { kind: 'exp', list: noRec });
     else if (items.length) add('ok', '승인된 모든 경비에 영수증 사진이 있습니다', '');
-    if (unkMonth.length) add('warn', '예산 항목을 알 수 없는 경비 ' + unkMonth.length + '건', '비목별 실행예산 표에서 「미분류」로 잡힙니다.');
+    if (unkMonth.length) add('warn', '예산 항목을 알 수 없는 경비 ' + unkMonth.length + '건', '비목별 실행예산 표에서 「미분류」로 잡힙니다.', { kind: 'exp', list: unkMonth });
     if (overBud.length) add('bad', '실행예산을 넘은 비목 ' + overBud.length + '개', overBud.map(function (r) { return r.label + ' ' + won(r.cum) + ' / ' + won(r.budget); }).join(' · ') + ' (누계, 공급가 기준)');
     // 작업일보 점검
     if (opsPending.length) {
       var ob = {}; opsPending.forEach(function (o) { ob[o.status] = (ob[o.status] || 0) + 1; });
-      add('warn', '확인이 끝나지 않은 작업일보 ' + opsPending.length + '건', Object.keys(ob).map(function (k) { return k + ' ' + ob[k] + '건'; }).join(' · ') + ' — 투입내역에는 확인완료 일보만 들어갑니다.');
+      add('warn', '확인이 끝나지 않은 작업일보 ' + opsPending.length + '건', Object.keys(ob).map(function (k) { return k + ' ' + ob[k] + '건'; }).join(' · ') + ' — 투입내역에는 확인완료 일보만 들어갑니다.', { kind: 'ops', list: opsPending });
     } else if (opsAll.length) add('ok', '이 달 작업일보가 모두 확인되었습니다', '작업일보 ' + ops.length + '건 점검');
-    if (missingDays.length) add('warn', '확인된 작업일보가 없는 날 ' + missingDays.length + '일', missingDays.slice(0, 12).map(mmdd).join(', ') + (missingDays.length > 12 ? ' 외 ' + (missingDays.length - 12) + '일' : '') + ' — 착공일 이후, 휴무일 제외');
+    if (missingDays.length) add('warn', '확인된 작업일보가 없는 날 ' + missingDays.length + '일', missingDays.slice(0, 12).map(mmdd).join(', ') + (missingDays.length > 12 ? ' 외 ' + (missingDays.length - 12) + '일' : '') + ' — 착공일 이후, 휴무일 제외', { kind: 'date', list: missingDays });
     else if (reqDays) add('ok', '일보가 필요한 모든 날에 확인된 작업일보가 있습니다', reqDays + '일 점검');
     if (offPlan.length) add('info', '계획 밖 작업일보 ' + offPlan.length + '건', offPlan.slice(0, 6).map(function (o) { return mmdd(o.date) + ' ' + (Number(o.site) ? siteLabel(master, o.site).split(' · ')[0] : '공통') + '(' + o.kind + (o.offReason ? ': ' + o.offReason : '') + ')'; }).join(', ') + (offPlan.length > 6 ? ' 외 ' + (offPlan.length - 6) + '건' : ''));
     var bad = checks.filter(function (c) { return c.level === 'bad'; }).length;
@@ -331,6 +331,6 @@
   function makeWorkbook(d, now) { return buildXlsx(buildSheets(d), now); }
   function fileName(d) { return 'HN28_월마감_' + d.ym + (d.closed ? '' : '_마감전') + '_' + d.today.replace(/-/g, '') + '.xlsx'; }
 
-  var api = { buildClose: buildClose, buildSheets: buildSheets, makeWorkbook: makeWorkbook, fileName: fileName, won: won, monthEnd: monthEnd, siteLabel: siteLabel, dayName: dayName, _zip: zip, _crc32: crc32 };
+  var api = { buildClose: buildClose, buildSheets: buildSheets, makeWorkbook: makeWorkbook, fileName: fileName, won: won, monthEnd: monthEnd, siteLabel: siteLabel, dayName: dayName, mmdd: mmdd, _zip: zip, _crc32: crc32 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.HNExport = api;
 })(typeof window !== 'undefined' ? window : globalThis);
