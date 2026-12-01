@@ -135,6 +135,7 @@ a, .kv a { color: var(--acc-t); }
 .tk.late, .tk.soon { background: var(--card); }
 .tk.late { box-shadow: inset 3px 0 0 var(--bad); } .tk.soon { box-shadow: inset 3px 0 0 var(--warn); }
 .apv-i .b .go2 { background: var(--acc); box-shadow: none; } .apv-i .b .go2.arm { background: var(--go); }
+.apv-jeol { margin: 0 0 10px; } .apv-jeol button { width: 100%; }
 .og.mgr { border-color: var(--acc); background: var(--acc-s); }
 .tile { border-color: var(--line2); color: var(--ink2); font-weight: 500; }
 .tile.on { background: var(--card); border: 1px solid var(--line); color: var(--ink); }

@@ -189,6 +189,37 @@
     c.appendChild(bx); c.appendChild(msg);
     return c;
   }
+  // ── v2.43: 전결(일괄승인) — 1만원 미만 경비는 결재함에서 여러 건을 한 번에 검토완료·승인 처리한다 ──
+  var jeolBusy = false;
+  function jeolEligible(it) { return it.kind === 'exp' && it.jeolgyeol && !!(STEP.exp || {})[it.step]; }
+  function jeolBar(list) {
+    var elig = list.filter(jeolEligible);
+    if (!elig.length) return null;
+    var sum = elig.reduce(function (a, i) { return a + (Number(i.amount) || 0); }, 0);
+    var bar = el('div', 'apv-jeol');
+    var label = '전결 일괄승인 (1만원 미만 ' + elig.length + '건 · ' + won(sum) + ')';
+    var b = el('button', 'pri', label); b.type = 'button'; b.style.marginTop = '0';
+    var msg = el('div', 'msg');
+    b.onclick = function () {
+      if (jeolBusy) return;
+      if (!confirm('1만원 미만 ' + elig.length + '건(합계 ' + won(sum) + ')을 전결로 한 번에 승인할까요?')) return;
+      jeolBusy = true; b.disabled = true; b.textContent = '처리 중…'; msg.className = 'msg info'; msg.textContent = '';
+      E.api('bulkApproveExpenses', { ids: elig.map(function (i) { return i.id; }) }, 30000).then(function (r) {
+        jeolBusy = false;
+        if (E.authLost(r)) return;
+        if (!r || !r.ok) { b.disabled = false; b.textContent = label; msg.className = 'msg'; msg.textContent = (r && r.message) || '처리하지 못했습니다.'; return; }
+        var doneIds = {}; (r.done || []).forEach(function (id) { doneIds[id] = true; });
+        if (queue) queue.items = queue.items.filter(function (x) { return !doneIds[x.id]; });
+        var note = (r.done || []).length ? r.done.length + '건을 전결 승인했습니다.' : '';
+        if ((r.skipped || []).length) note += (note ? ' ' : '') + r.skipped.length + '건은 처리하지 못했습니다: ' + r.skipped.slice(0, 3).map(function (s) { return s.reason; }).join(' / ') + (r.skipped.length > 3 ? ' 외' : '');
+        doneNote = note || '처리했습니다.';
+        renderApv(E.dash && E.dash.last());
+        if (E.dash) E.dash.load(true);
+      });
+    };
+    bar.appendChild(b); bar.appendChild(msg);
+    return bar;
+  }
   function renderApv(r) {
     var box = $('apvBody'); box.textContent = '';
     var any = false;
@@ -196,6 +227,7 @@
     if (queue && queue.items.length) {
       any = true;
       var sec = el('div', 'apv-g'); sec.appendChild(el('h4', '', '지금 결재할 것 ' + queue.items.length + '건'));
+      var jb = jeolBar(queue.items); if (jb) sec.appendChild(jb);
       queue.items.forEach(function (it) { sec.appendChild(itemCard(it)); });
       box.appendChild(sec);
     } else if (!queue && r && actCount(r.todo)) {

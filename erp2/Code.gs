@@ -1,5 +1,6 @@
 /**
  * HN28 현장 ERP v2 — 서버 (Apps Script)  1단계 로그인·직원 관리 / 2단계 경비 입력·결재·문서번호·영수증 / 3단계 월 마감·누락분 / 4단계 작업일보
+ *  v2.43: 경비 「전결」(일괄승인) — 1만원 미만 경비는 결재함에서 여러 건을 한 번에 검토완료·승인 처리(bulkApproveExpenses). 금액 기준(EXP_JEOLGYEOL_LIMIT)은 서버가 다시 확인하고, 자기 경비·소장전결 등 기존 권한 규칙은 그대로 지킨다
  *  v2.42: 「차량운행일지」 — 업무용 개인차량 주유비 지원 기록(listMileage/saveMileage/deleteMileage), 단가 설정(리터당단가÷기준연비, 현장소장만 saveMileCfg), 월마감(closeMileMonth/reopenMileMonth·mileMonthSummary). 시트 '차량운행'·'차량단가설정'·'차량마감' 새로 추가(기존 시트는 그대로)
  *  v2.40: 한글 공문 양식의 발신 명의를 다시 「대표이사 박해림」으로(현장소장 지시 2026-11-27) — 양식 v4(v3에서 발신 명의만 바꾼 것)로 교체
  *  v2.39: 한글 공문 양식을 현장소장이 확정한 최종 양식(v3, 호남-공문-2026-102를 바탕으로 내용만 비운 것)으로 바꿈 — 발신 명의·「귀 단」 문구가 양식에 들어 있어 DOCNO_FIXED는 비움
@@ -92,7 +93,7 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.42' }; }
+function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.43' }; }
 
 function route_(req) {
   const t0 = Date.now();
@@ -114,6 +115,7 @@ function route_(req) {
       case 'submitExpense': out = submitExpense_(req); break;
       case 'reviewExpense': out = reviewExpense_(req); break;
       case 'approveExpense': out = approveExpense_(req); break;
+      case 'bulkApproveExpenses': out = bulkApproveExpenses_(req); break;
       case 'deleteExpense': out = deleteExpense_(req); break;
       case 'getReceipt': out = getReceipt_(req); break;
       case 'quickReceipt': out = quickReceipt_(req); break;
@@ -631,6 +633,8 @@ const SITES = [
   [23, 'S23', '광양제철선', '15k390', 'U형수로+격자블록'], [25, 'S25', '경전선', '135k741', 'U형수로+격자블록']
 ];
 const ST = { DRAFT: '작성중', REVIEW: '검토대기', APPROVAL: '승인대기', DONE: '승인', REJECT: '반려', DEL: '삭제' };
+const EXP_JEOLGYEOL_LIMIT = 10000; // v2.43: 전결(일괄승인) 기준 — 이 금액 미만 경비는 결재함에서 여러 건을 한 번에 처리할 수 있다
+function expIsJeolgyeol_(o) { const n = Number(o.total) || 0; return n > 0 && n < EXP_JEOLGYEOL_LIMIT; }
 const EXP_FIELDS = [['id', 'ID'], ['docNo', '문서번호'], ['date', '사용일'], ['category', '비목'], ['pay', '결제수단'], ['site', '개소'], ['budget', '예산항목'],
   ['vendor', '거래처'], ['memo', '적요'], ['total', '합계'], ['supply', '공급가'], ['vat', '부가세'], ['authorId', '작성자ID'], ['author', '작성자'], ['status', '상태'],
   ['receipts', '영수증'], ['noReceipt', '영수증없음사유'], ['late', '누락분'], ['claimMonth', '청구월'], ['reviewer', '검토자'], ['reviewedAt', '검토일시'],
@@ -718,7 +722,7 @@ function expPublic_(o) {
     total: Number(o.total) || 0, supply: Number(o.supply) || 0, vat: Number(o.vat) || 0, authorId: o.authorId, author: o.author, status: o.status,
     receipts: expReceiptsOf_(o).map(function (r) { return { n: r.n, name: r.name, size: r.size }; }), noReceipt: o.noReceipt, late: o.late === 'Y', claimMonth: o.claimMonth,
     reviewer: o.reviewer, reviewedAt: o.reviewedAt, approver: o.approver, approvedAt: o.approvedAt, reason: o.reason, created: o.created, updated: o.updated,
-    auto: o.auto || '', autoNote: o.autoNote || ''
+    auto: o.auto || '', autoNote: o.autoNote || '', jeolgyeol: expIsJeolgyeol_(o)
   };
 }
 
@@ -1157,6 +1161,51 @@ function approveExpense_(req) {
     expWrite_(sh, o, o._row);
     audit_(me.id, ok ? '경비승인' : '경비반려(승인)', o.docNo);
     return { ok: true, item: expPublic_(o) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** v2.43: 전결(일괄승인) — 결재함에서 고른 여러 건을 한 번에 처리한다. 반려는 사유를 각각 적어야 하므로 포함하지 않고, 승인(검토완료·승인)만 한다.
+ * 화면이 보낸 jeolgyeol 표시는 믿지 않고, 금액(EXP_JEOLGYEOL_LIMIT 미만)과 기존 검토·승인 권한 규칙(본인 경비·소장전결·마감)을 건마다 서버가 다시 확인한다.
+ * 검토대기 건은 검토를 완료하고, 처리한 사람이 현장소장이면 같은 자리에서 승인까지 이어서 끝낸다(공무는 검토까지만). 승인대기 건은 현장소장만 승인한다. */
+function bulkApproveExpenses_(req) {
+  const g = expAuth_(req); if (g.err) return g.err;
+  const me = g.s;
+  if (me.role !== '공무' && me.role !== MANAGER_ROLE) return fail_('FORBIDDEN', '공무 또는 현장소장만 처리할 수 있습니다.');
+  const ids = Array.isArray(req.ids) ? req.ids.map(String).filter(String) : [];
+  if (!ids.length) return fail_('PARAM', '처리할 건을 골라 주세요.');
+  const mgrIds = managerIds_();
+  const closed = closedMonths_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = ensureExpSheet_(getDb_());
+    const done = [], skipped = [];
+    ids.forEach(function (id) {
+      const o = expFind_(sh, id);
+      if (!o) { skipped.push({ id: id, reason: '없는 경비' }); return; }
+      if (!expIsJeolgyeol_(o)) { skipped.push({ id: id, reason: EXP_JEOLGYEOL_LIMIT.toLocaleString('ko-KR') + '원 이상이라 전결 대상이 아닙니다.' }); return; }
+      if (isClosed_(closed, expClaimMonth_(o))) { skipped.push({ id: id, reason: expClaimMonth_(o) + '은(는) 마감된 달입니다.' }); return; }
+      if (o.status === ST.REVIEW) {
+        if (o.authorId === me.id && me.role !== MANAGER_ROLE) { skipped.push({ id: id, reason: '본인이 쓴 경비는 본인이 검토할 수 없습니다.' }); return; }
+        if (o.authorId !== me.id && me.role !== MANAGER_ROLE && expByManager_(o, mgrIds)) { skipped.push({ id: id, reason: '현장소장이 쓴 경비는 현장소장이 직접 검토합니다.' }); return; }
+        o.status = ST.APPROVAL; o.reviewer = me.name; o.reviewedAt = nowStr_(); o.reason = '';
+        if (me.role === MANAGER_ROLE) { o.status = ST.DONE; o.approver = me.name; o.approvedAt = nowStr_(); }
+        expWrite_(sh, o, o._row);
+        audit_(me.id, '경비전결', o.docNo || o.id);
+        done.push(id);
+      } else if (o.status === ST.APPROVAL) {
+        if (me.role !== MANAGER_ROLE) { skipped.push({ id: id, reason: '현장소장만 승인할 수 있습니다.' }); return; }
+        o.status = ST.DONE; o.approver = me.name; o.approvedAt = nowStr_(); o.reason = '';
+        expWrite_(sh, o, o._row);
+        audit_(me.id, '경비전결', o.docNo || o.id);
+        done.push(id);
+      } else {
+        skipped.push({ id: id, reason: '결재를 기다리는 상태가 아닙니다.' });
+      }
+    });
+    return { ok: true, done: done, skipped: skipped };
   } finally {
     lock.releaseLock();
   }
@@ -3841,7 +3890,7 @@ function approvalQueue_(req) {
       let step = '';
       if (o.status === ST.REVIEW && (isMgr || (o.authorId !== me.id && !expByManager_(o, mgrIds)))) step = 'review'; // 소장 경비는 소장이 직접 검토
       else if (o.status === ST.APPROVAL && isMgr) step = 'approve';
-      if (step) items.push({ kind: 'exp', id: o.id, step: step, no: o.docNo, title: o.vendor || o.memo || '(거래처 없음)', date: o.date, author: o.author, amount: Number(o.total) || 0, sub: [o.category, o.site === '' ? '' : (o.site === '0' ? '공통' : '#' + o.site)].filter(String).join(' · ') });
+      if (step) items.push({ kind: 'exp', id: o.id, step: step, no: o.docNo, title: o.vendor || o.memo || '(거래처 없음)', date: o.date, author: o.author, amount: Number(o.total) || 0, jeolgyeol: expIsJeolgyeol_(o), sub: [o.category, o.site === '' ? '' : (o.site === '0' ? '공통' : '#' + o.site)].filter(String).join(' · ') });
     });
     docRows_(ensureDocSheet_(ss)).forEach(function (o) {
       let step = '';
