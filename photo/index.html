@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HN28 현장사진</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="../favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<meta name="theme-color" content="#181a1d">
+<meta name="color-scheme" content="only light">
+<meta name="mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#e9e9ea;--panel:#fff;--ink:#1d1f20;--sub:#6b6e72;--pri:#416180;--hd:#181a1d;--ok:#2b8a3e;--warn:#c76a00;--bad:#c92a2a;--bd:#d6d7d9}
+*{box-sizing:border-box;margin:0}
+html,body{background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Noto Sans KR","Malgun Gothic",sans-serif;-webkit-text-size-adjust:100%}
+header{background:var(--hd);color:#fff;padding:12px 16px calc(12px) 16px;padding-top:max(12px,env(safe-area-inset-top));display:flex;align-items:center;justify-content:space-between}
+header b{font-size:17px}header small{color:#94bce3;font-size:12px}
+main{padding:12px;max-width:560px;margin:0 auto;padding-bottom:40px}
+.card{background:var(--panel);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:10px}
+.lbl{font-size:12px;color:var(--sub);margin-bottom:4px;font-weight:600}
+#gps{display:flex;gap:10px;align-items:center}
+#dot{width:14px;height:14px;border-radius:50%;background:var(--bad);flex:none}
+#dot.ok{background:var(--ok)}#dot.mid{background:var(--warn)}
+#gpsTxt{font-weight:700}#gpsSub{font-size:13px;color:var(--sub)}
+select,input[type=text]{width:100%;font:inherit;padding:10px;border:1px solid var(--bd);border-radius:8px;background:#fff;color:var(--ink)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{font:inherit;font-size:14px;padding:7px 12px;border-radius:18px;border:1px solid var(--bd);background:#fff;color:var(--ink)}
+.chips button.on{background:var(--pri);border-color:var(--pri);color:#fff;font-weight:700}
+.big{display:block;width:100%;font:inherit;font-size:20px;font-weight:800;padding:18px;border:0;border-radius:14px;background:var(--pri);color:#fff;margin-bottom:8px}
+.big:disabled{background:#9aa5b1}
+.sec{display:block;width:100%;font:inherit;font-size:15px;font-weight:600;padding:12px;border:1px solid var(--bd);border-radius:12px;background:#fff;color:var(--ink)}
+.row{display:flex;gap:8px}.row>*{flex:1}
+#msg{min-height:20px;font-size:14px;margin:6px 2px;color:var(--sub)}
+#msg.bad{color:var(--bad);font-weight:700}#msg.ok{color:var(--ok);font-weight:700}
+#last img{width:100%;border-radius:8px;display:block}
+#list{display:flex;flex-direction:column;gap:6px}
+.it{display:flex;gap:8px;align-items:center;font-size:13px}
+.it img{width:56px;height:42px;object-fit:cover;border-radius:4px;flex:none;background:#ddd}
+.it .t{flex:1;min-width:0}.it .t div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st{font-size:12px;font-weight:700;padding:2px 8px;border-radius:10px;flex:none}
+.st.sent{background:#e6f4ea;color:var(--ok)}.st.wait{background:#fff4e5;color:var(--warn)}.st.err{background:#fde8e8;color:var(--bad)}
+.note{font-size:12px;color:var(--sub);margin-top:6px}
+.hide{display:none!important}
+#setup input{margin-bottom:8px}
+label.tg{display:flex;gap:8px;align-items:center;font-size:14px;margin-top:8px}
+label.tg input{width:20px;height:20px}
+</style>
+</head><body>
+<header><div><b>HN28 현장사진</b><br><small>위치·시각이 사진에 박혀 드라이브로 바로 갑니다</small></div><small id="ver">p1.0</small></header>
+<main>
+
+<div id="setup" class="card hide">
+  <div class="lbl">처음 한 번만 연결</div>
+  <p style="font-size:14px;margin-bottom:8px">소장님께 받은 <b>연결 주소</b>로 열면 자동으로 채워집니다. 직접 넣을 때만 아래 두 칸을 채우세요.</p>
+  <input type="text" id="sApi" placeholder="웹 앱 주소 (https://script.google.com/macros/s/.../exec)" autocomplete="off">
+  <input type="text" id="sKey" placeholder="연결 열쇠" autocomplete="off">
+  <button class="sec" id="sSave">연결 저장</button>
+</div>
+
+<div class="card">
+  <div id="gps"><div id="dot"></div><div><div id="gpsTxt">위치 찾는 중…</div><div id="gpsSub">폰의 위치(GPS)를 켜 주세요</div></div></div>
+</div>
+
+<div class="card">
+  <div class="lbl">개소</div>
+  <select id="site"></select>
+  <div class="note" id="siteNote"></div>
+  <div class="lbl" style="margin-top:10px">구분</div>
+  <div class="chips" id="cats"></div>
+  <div class="lbl" style="margin-top:10px">메모 (선택)</div>
+  <input type="text" id="memo" placeholder="예) 터파기 완료, 감독 입회" maxlength="40">
+</div>
+
+<button class="big" id="shoot">📷 사진 찍기</button>
+<div class="row"><button class="sec" id="pick">갤러리에서 보내기</button></div>
+<input type="file" id="fCam" accept="image/*" capture="environment" class="hide">
+<input type="file" id="fPick" accept="image/*" multiple class="hide">
+<div id="msg"></div>
+
+<div class="card hide" id="last">
+  <div class="lbl">방금 찍은 사진</div>
+  <img id="lastImg" alt="">
+  <div class="row" style="margin-top:8px"><button class="sec" id="share">카톡 등으로 공유</button></div>
+  <div class="note">카톡으로 보내도 사진 아래 글자(좌표·시각·개소)는 그대로 남습니다.</div>
+</div>
+
+<div class="card">
+  <div class="lbl">전송 현황 <span id="qInfo"></span></div>
+  <div id="list"></div>
+  <div class="row" style="margin-top:8px"><button class="sec" id="retry">지금 다시 보내기</button></div>
+</div>
+
+<div class="card">
+  <div class="lbl">내 정보</div>
+  <input type="text" id="who" placeholder="촬영자 이름 (사진에 표시)" maxlength="12">
+  <label class="tg"><input type="checkbox" id="saveLocal"> 폰에도 저장 (다운로드 폴더 → 갤러리에서 보임)</label>
+  <label class="tg"><input type="checkbox" id="hiRes"> 원본 크기로 보내기 (데이터 많이 씀)</label>
+  <div class="note">위치를 못 잡으면 사진을 보내지 않습니다. 위치 없는 사진이 섞이지 않게 하기 위해서입니다.</div>
+  <div class="note" style="margin-top:10px"><a href="#" id="reset" style="color:var(--sub)">연결 다시 설정</a></div>
+</div>
+
+</main>
+<script>
+(function(){'use strict';
+var VER='p1.0';
+// 개소 좌표: 측량 확정좌표 v2 CP 평균(WGS84). 07번은 미관측.
+var SITES=[
+['01번','호남고속선 122k077 회룡터널 종점',35.653252,126.889787],
+['02번','호남고속선 150k653 달성터널 종점',35.414981,126.776292],
+['03번','호남고속선 151k023 죽청터널 시점',35.413053,126.777376],
+['04번','호남고속선 152k413 죽청터널 종점',35.399926,126.774926],
+['05번','호남고속선 152k784 성덕1터널 시점',35.397751,126.775059],
+['06번','호남고속선 152k923 성덕1터널 종점',35.397751,126.775059],
+['07번','호남고속선 153k113 성덕2터널 시점',null,null],
+['08번','호남고속선 153k213 성덕2터널 종점',35.394980,126.774209],
+['09번','호남고속선 156k968 송현제1 시점',35.360922,126.769220],
+['10번','호남고속선 159k610 송현제3 종점',35.335257,126.765261],
+['11번','호남고속선 162k368 용흥터널 시점',35.313234,126.762302],
+['12번','호남고속선 162k673 용흥터널 종점',35.308183,126.761920],
+['13번','호남고속선 172k058 마령터널 종점',35.223949,126.770897],
+['14번','호남고속선 175k338 고룡터널 종점',35.196602,126.782737],
+['15번','호남선 70km130',36.094335,126.963108],
+['16번','광주선 2k710~2k800',35.167256,126.816539],
+['17번','전라선 35k890',35.767885,127.211367],
+['18번','전라선 154k300',34.895226,127.559757],
+['19번','광양제철선 4k920~5k000',34.941458,127.609020],
+['20번','광양제철선 8k950~9k020',34.910692,127.624831],
+['21번','광양제철선 10k680~10k800',34.909443,127.643857],
+['22번','광양제철선 14k015',34.928199,127.667664],
+['23~24번','광양제철선 15k390',34.932081,127.680726],
+['25번','경전선 135k741',35.002536,127.713561],
+['26번','호남고속선 83k138~473(익산)',35.998700,126.954086],
+['27번','전라선 109k310',35.195111,127.375340]];
+var CATS=['공사전','공사중','공사후','안전','자재장비','측량','출입구','기타'];
+var NEAR_M=1500;      // 이 거리 안이면 개소 자동 선택
+var GOOD_ACC=30, OK_ACC=100;   // 정확도(m) 기준
+var CO='(주)동우건설 호남고속선 재해예방공사';
+
+var $=function(id){return document.getElementById(id)};
+var LS=window.localStorage;
+var cfg={api:LS.getItem('hp_api')||'',key:LS.getItem('hp_key')||''};
+var pos=null, cat=LS.getItem('hp_cat')||'공사전', manualSite=false;
+
+// ── 연결 주소(#k=…&api=…) 읽기 ──
+(function(){
+  var h=location.hash.replace(/^#/,''); if(!h) return;
+  var p={}; h.split('&').forEach(function(kv){var i=kv.indexOf('=');if(i>0)p[kv.slice(0,i)]=decodeURIComponent(kv.slice(i+1))});
+  if(p.k){cfg.key=p.k;LS.setItem('hp_key',p.k)}
+  if(p.api&&/^https:\/\/script\.google\.com\//.test(p.api)){cfg.api=p.api;LS.setItem('hp_api',p.api)}
+  history.replaceState(null,'',location.pathname);
+})();
+function showSetup(){$('setup').classList.toggle('hide',!!(cfg.api&&cfg.key));$('sApi').value=cfg.api;$('sKey').value=cfg.key}
+$('sSave').onclick=function(){
+  var a=$('sApi').value.trim(),k=$('sKey').value.trim();
+  if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(a)){say('웹 앱 주소는 https://script.google.com/…/exec 형식이어야 합니다.','bad');return}
+  if(!k){say('연결 열쇠를 넣어 주세요.','bad');return}
+  cfg.api=a;cfg.key=k;LS.setItem('hp_api',a);LS.setItem('hp_key',k);showSetup();say('연결을 저장했습니다.','ok');pump();
+};
+$('reset').onclick=function(e){e.preventDefault();$('setup').classList.remove('hide');window.scrollTo(0,0)};
+showSetup();
+
+// ── 화면 준비 ──
+var sel=$('site');
+sel.innerHTML='<option value="">개소 자동 (위치로 판별)</option>'+SITES.map(function(s,i){return '<option value="'+i+'">'+s[0]+' · '+s[1]+'</option>'}).join('')+'<option value="X">개소 밖 (사무실·자재장 등)</option>';
+sel.onchange=function(){manualSite=sel.value!=='';updSite()};
+$('cats').innerHTML=CATS.map(function(c){return '<button type="button" data-c="'+c+'">'+c+'</button>'}).join('');
+function updCats(){[].forEach.call($('cats').children,function(b){b.classList.toggle('on',b.getAttribute('data-c')===cat)})}
+$('cats').onclick=function(e){var c=e.target.getAttribute('data-c');if(c){cat=c;LS.setItem('hp_cat',c);updCats()}};updCats();
+$('who').value=LS.getItem('hp_who')||'';$('who').onchange=function(){LS.setItem('hp_who',$('who').value.trim())};
+$('saveLocal').checked=LS.getItem('hp_local')!=='0';$('saveLocal').onchange=function(){LS.setItem('hp_local',$('saveLocal').checked?'1':'0')};
+$('hiRes').checked=LS.getItem('hp_hi')==='1';$('hiRes').onchange=function(){LS.setItem('hp_hi',$('hiRes').checked?'1':'0')};
+function say(t,c){var m=$('msg');m.textContent=t;m.className=c||''}
+
+// ── 거리·가까운 개소 ──
+function dist(a,b,c,d){var R=6371000,r=Math.PI/180,x=(d-b)*r*Math.cos((a+c)/2*r),y=(c-a)*r;return Math.sqrt(x*x+y*y)*R}
+function nearest(lat,lon){
+  var best=null;SITES.forEach(function(s,i){if(s[2]==null)return;var d=dist(lat,lon,s[2],s[3]);if(!best||d<best.d)best={i:i,d:d}});
+  if(!best)return null;
+  best.twins=SITES.filter(function(s,i){return s[2]!=null&&i!==best.i&&dist(s[2],s[3],SITES[best.i][2],SITES[best.i][3])<50}).map(function(s){return s[0]});
+  return best;
+}
+// 사진에 쓸 개소 결정 → {code,name,dist}
+function siteFor(lat,lon){
+  if(sel.value==='X')return{code:'개소밖',name:'',dist:''};
+  if(sel.value!==''){var s=SITES[+sel.value];return{code:s[0],name:s[1],dist:(lat!=null&&s[2]!=null)?Math.round(dist(lat,lon,s[2],s[3])):''}}
+  var n=lat!=null?nearest(lat,lon):null;
+  if(n&&n.d<=NEAR_M)return{code:SITES[n.i][0],name:SITES[n.i][1],dist:Math.round(n.d)};
+  return{code:'개소밖',name:n?('가까운 개소 '+SITES[n.i][0]+' '+fmtD(n.d)):'',dist:n?Math.round(n.d):''};
+}
+function fmtD(d){return d>=1000?(d/1000).toFixed(1)+'km':Math.round(d)+'m'}
+function updSite(){
+  var note='';
+  if(pos){
+    var n=nearest(pos.lat,pos.lon);
+    if(n){note='가장 가까운 개소: '+SITES[n.i][0]+' ('+fmtD(n.d)+')';
+      if(n.twins.length)note+=' · '+[SITES[n.i][0]].concat(n.twins).join('·')+'은 같은 기준점이라 직접 골라 주세요';
+      if(!manualSite&&n.d>NEAR_M)note+=' · 개소에서 멀어 「개소밖」으로 기록됩니다';}
+  }
+  $('siteNote').textContent=note;
+}
+
+// ── 위치(GPS) 계속 받기 ──
+function gpsShow(err){
+  var d=$('dot'),t=$('gpsTxt'),s=$('gpsSub');
+  if(!pos){d.className='';t.textContent=err||'위치 찾는 중…';s.textContent='폰의 위치(GPS)를 켜고, 이 페이지의 위치 권한을 「허용」해 주세요';return}
+  var age=Math.round((Date.now()-pos.t)/1000);
+  d.className=pos.acc<=GOOD_ACC?'ok':pos.acc<=OK_ACC?'mid':'';
+  t.textContent='위치 잡힘 ±'+Math.round(pos.acc)+'m'+(pos.acc>OK_ACC?' (부정확, 하늘이 트인 곳에서 잠시 대기)':'');
+  s.textContent='N'+pos.lat.toFixed(6)+'  E'+pos.lon.toFixed(6)+(age>20?'  · '+age+'초 전':'');
+  updSite();
+}
+var watchId=null;
+function startGps(){
+  if(!navigator.geolocation){gpsShow('이 브라우저는 위치를 지원하지 않습니다');return}
+  if(watchId!=null)navigator.geolocation.clearWatch(watchId);
+  watchId=navigator.geolocation.watchPosition(function(p){
+    var c=p.coords;
+    // 더 정확하거나 새 위치면 갱신
+    if(!pos||c.accuracy<=pos.acc*1.5||Date.now()-pos.t>15000)pos={lat:c.latitude,lon:c.longitude,acc:c.accuracy,alt:c.altitude,t:p.timestamp||Date.now()};
+    gpsShow();
+  },function(e){gpsShow(e.code===1?'위치 권한이 꺼져 있습니다':'위치를 못 잡았습니다 ('+e.message+')')},{enableHighAccuracy:true,maximumAge:5000,timeout:30000});
+}
+startGps();setInterval(function(){gpsShow()},5000);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)startGps()});
+
+// 촬영 순간에 쓸 위치: 최근 30초 이내·정확도 100m 이내가 아니면 새로 받는다
+function freshPos(){
+  return new Promise(function(res){
+    if(pos&&Date.now()-pos.t<30000&&pos.acc<=OK_ACC)return res(pos);
+    if(!navigator.geolocation)return res(pos);
+    navigator.geolocation.getCurrentPosition(function(p){var c=p.coords;pos={lat:c.latitude,lon:c.longitude,acc:c.accuracy,alt:c.altitude,t:Date.now()};gpsShow();res(pos)},
+      function(){res(pos&&Date.now()-pos.t<300000?pos:null)},{enableHighAccuracy:true,maximumAge:0,timeout:20000});
+  });
+}
+
+// ── 사진 찍기·고르기 ──
+var shotPos=null;
+$('shoot').onclick=function(){
+  if(!pos){say('아직 위치를 못 잡았습니다. 위치를 켜고 잠시 기다리면 초록불이 됩니다. 그래도 찍으면 찍은 뒤 위치를 다시 잡습니다.','bad')}
+  shotPos=pos;$('fCam').value='';$('fCam').click();
+};
+$('pick').onclick=function(){$('fPick').value='';$('fPick').click()};
+$('fCam').onchange=function(){var f=this.files[0];if(f)handle(f,'camera')};
+$('fPick').onchange=function(){var fs=[].slice.call(this.files);(function next(){var f=fs.shift();if(f)handle(f,'pick').then(next)})()};
+
+function handle(file,how){
+  say('사진 처리 중…');
+  return file.arrayBuffer().then(function(buf){
+    var ex=readExif(buf);
+    var p,src,when;
+    if(how==='pick'&&ex.lat!=null){p={lat:ex.lat,lon:ex.lon,acc:ex.acc||0,alt:ex.alt};src='사진EXIF';when=ex.time||new Date(file.lastModified)}
+    if(p)return go(p,src,when);
+    if(how==='pick'){
+      if(!confirm('이 사진에는 위치 정보가 없습니다.\n지금 내 위치를 넣어 보낼까요?\n(찍은 장소와 지금 장소가 같을 때만 「확인」)')){say('위치 없는 사진이라 보내지 않았습니다.','bad');return}
+      return freshPos().then(function(q){if(!q){say('위치를 못 잡아 보내지 않았습니다. 위치를 켜고 다시 해 주세요.','bad');return}return go(q,'현재위치(고른사진)',ex.time||new Date(file.lastModified))});
+    }
+    // 카메라: 셔터 직전 위치가 좋으면 그 값, 아니면 지금 다시 받기
+    var sp=shotPos&&Date.now()-shotPos.t<120000&&shotPos.acc<=OK_ACC?shotPos:null;
+    return (sp?Promise.resolve(sp):freshPos()).then(function(q){
+      if(!q){say('위치를 못 잡아 사진을 보내지 않았습니다. 위치(GPS)를 켜고 다시 찍어 주세요.','bad');return}
+      return go(q,'폰GPS',new Date());
+    });
+    function go(q,src,when){return stamp(file,q,src,when).then(enqueue)}
+  }).catch(function(e){say('사진 처리 실패: '+(e&&e.message||e),'bad')});
+}
+
+function pad(n){return(n<10?'0':'')+n}
+function ymd(d,s){return d.getFullYear()+(s||'')+pad(d.getMonth()+1)+(s||'')+pad(d.getDate())}
+function hms(d,s){return pad(d.getHours())+(s||'')+pad(d.getMinutes())+(s||'')+pad(d.getSeconds())}
+
+// ── 사진에 글자 박기 + EXIF 위치 넣기 ──
+function stamp(file,q,src,when){
+  return loadImg(file).then(function(img){
+    var W=img.naturalWidth,H=img.naturalHeight,max=$('hiRes').checked?6000:2560,sc=Math.min(1,max/Math.max(W,H));
+    W=Math.round(W*sc);H=Math.round(H*sc);
+    var site=siteFor(q.lat,q.lon),who=$('who').value.trim(),memo=$('memo').value.trim();
+    var fs=Math.max(18,Math.round(Math.min(W,H)*0.032)),lh=Math.round(fs*1.35),pad_=Math.round(fs*0.6);
+    var lines=[
+      site.code+(site.name?'  '+site.name:'')+'  ·  '+cat+(memo?'  ·  '+memo:''),
+      ymd(when,'-')+' '+hms(when,':')+'   N '+q.lat.toFixed(6)+'  E '+q.lon.toFixed(6)+'  (±'+Math.round(q.acc)+'m)',
+      CO+(who?'  ·  촬영 '+who:'')
+    ];
+    var cv=document.createElement('canvas');cv.width=W;cv.height=H;
+    var g=cv.getContext('2d');g.drawImage(img,0,0,W,H);
+    g.font='700 '+fs+'px system-ui,"Noto Sans KR",sans-serif';
+    // 글자가 너무 길면 줄인다
+    var wmax=Math.max.apply(null,lines.map(function(l){return g.measureText(l).width}));
+    if(wmax>W-pad_*2){fs=Math.floor(fs*(W-pad_*2)/wmax);lh=Math.round(fs*1.35);g.font='700 '+fs+'px system-ui,"Noto Sans KR",sans-serif'}
+    var bh=lh*lines.length+pad_*1.4;
+    g.fillStyle='rgba(0,0,0,.58)';g.fillRect(0,H-bh,W,bh);
+    g.textBaseline='top';
+    lines.forEach(function(l,i){g.fillStyle=i===0?'#ffe066':'#fff';g.fillText(l,pad_,H-bh+pad_*0.7+lh*i)});
+    return new Promise(function(r){cv.toBlob(r,'image/jpeg',0.88)}).then(function(b){return b.arrayBuffer()}).then(function(jb){
+      var out=addExif(new Uint8Array(jb),{lat:q.lat,lon:q.lon,alt:q.alt,acc:q.acc,time:when,desc:'HN28 '+site.code.replace(/번/,'')+' '+cat,who:who});
+      var name=ymd(when)+'_'+hms(when)+'_'+site.code+'_'+cat+'_N'+q.lat.toFixed(5)+'_E'+q.lon.toFixed(5)+'.jpg';
+      var uid=name+'_'+Math.random().toString(36).slice(2,8);
+      return{uid:uid,name:name,blob:new Blob([out],{type:'image/jpeg'}),meta:{uid:uid,site:site.code,siteName:site.name,dist:site.dist,cat:cat,memo:memo,
+        lat:+q.lat.toFixed(7),lon:+q.lon.toFixed(7),acc:Math.round(q.acc),locSrc:src,shotAt:ymd(when,'-')+' '+hms(when,':'),by:who},status:'wait',t:Date.now()};
+    });
+  });
+}
+function loadImg(file){return new Promise(function(res,rej){var u=URL.createObjectURL(file),i=new Image();i.onload=function(){res(i)};i.onerror=function(){rej(new Error('사진을 열 수 없습니다(HEIC이면 카메라 설정에서 JPG로)'))};i.src=u})}
+
+// EXIF(APP1) 만들기: IFD0 + Exif IFD + GPS IFD
+function addExif(jpg,o){
+  var ents={0:[],ex:[],gps:[]};
+  function A(s){var a=[].slice.call(new TextEncoder().encode(s));a.push(0);return a}
+  function rat(v,den){den=den||1;return[[Math.round(v*den),den]]}
+  function dms(v){v=Math.abs(v);var d=Math.floor(v),m=Math.floor((v-d)*60),s=(v-d-m/60)*3600;return[[d,1],[m,1],[Math.round(s*10000),10000]]}
+  var t=o.time,dt=ymd(t,':')+' '+hms(t,':');
+  var u=new Date(t.getTime());
+  ents[0].push([0x010E,2,A(o.desc)],[0x010F,2,A('HN28 Photo')],[0x0131,2,A('HN28 Photo '+VER)],[0x0132,2,A(dt)]);
+  if(o.who)ents[0].push([0x013B,2,A(o.who)]);
+  ents.ex.push([0x9003,2,A(dt)],[0x9004,2,A(dt)],[0x9011,2,A('+09:00')]);
+  ents.gps.push([0x0000,1,[2,3,0,0]],[0x0001,2,A(o.lat>=0?'N':'S')],[0x0002,5,dms(o.lat)],[0x0003,2,A(o.lon>=0?'E':'W')],[0x0004,5,dms(o.lon)]);
+  if(o.alt!=null&&isFinite(o.alt))ents.gps.push([0x0005,1,[o.alt<0?1:0,0,0,0]],[0x0006,5,rat(Math.abs(o.alt),100)]);
+  ents.gps.push([0x0007,5,[[u.getUTCHours(),1],[u.getUTCMinutes(),1],[u.getUTCSeconds(),1]]],[0x0012,2,A('WGS-84')],
+    [0x001D,2,A(u.getUTCFullYear()+':'+pad(u.getUTCMonth()+1)+':'+pad(u.getUTCDate()))],[0x001F,5,rat(o.acc||0,100)]);
+  // 크기 계산
+  function ifdSize(es){var n=2+es.length*12+4,d=0;es.forEach(function(e){var b=valLen(e);if(b>4)d+=b+(b&1)});return n+d}
+  function valLen(e){return e[1]===5?e[2].length*8:e[1]===3?e[2].length*2:e[1]===4?4:e[2].length}
+  ents[0].push([0x8769,4,0],[0x8825,4,0]);
+  ents[0].sort(function(a,b){return a[0]-b[0]});ents.ex.sort(function(a,b){return a[0]-b[0]});ents.gps.sort(function(a,b){return a[0]-b[0]});
+  var o0=8,oEx=o0+ifdSize(ents[0]),oGps=oEx+ifdSize(ents.ex),total=oGps+ifdSize(ents.gps);
+  ents[0].forEach(function(e){if(e[0]===0x8769)e[2]=oEx;if(e[0]===0x8825)e[2]=oGps});
+  var b=new Uint8Array(total),dv=new DataView(b.buffer);
+  b[0]=0x4D;b[1]=0x4D;dv.setUint16(2,42);dv.setUint32(4,8);
+  function writeIfd(off,es){
+    dv.setUint16(off,es.length);var p=off+2,data=off+2+es.length*12+4;
+    es.forEach(function(e){
+      var tag=e[0],typ=e[1],v=e[2],cnt=typ===5?v.length:typ===4?1:v.length,len=valLen(e);
+      if(typ===1&&tag===0x0000)cnt=4;if(typ===1&&tag===0x0005)cnt=1;
+      dv.setUint16(p,tag);dv.setUint16(p+2,typ);dv.setUint32(p+4,cnt);
+      var at=p+8;if(len>4){dv.setUint32(p+8,data);at=data;data+=len+(len&1)}
+      if(typ===4)dv.setUint32(at,v);
+      else if(typ===5)v.forEach(function(r,i){dv.setUint32(at+i*8,r[0]);dv.setUint32(at+i*8+4,r[1])});
+      else v.forEach(function(x,i){b[at+i]=x});
+      p+=12;
+    });
+    dv.setUint32(p,0);
+  }
+  writeIfd(o0,ents[0]);writeIfd(oEx,ents.ex);writeIfd(oGps,ents.gps);
+  // APP1 = FFE1 len "Exif\0\0" + TIFF
+  var hdr=[0x45,0x78,0x69,0x66,0,0],segLen=2+hdr.length+b.length;
+  var app1=new Uint8Array(2+segLen);app1[0]=0xFF;app1[1]=0xE1;app1[2]=segLen>>8;app1[3]=segLen&255;app1.set(hdr,4);app1.set(b,10);
+  // 원래 APP0(JFIF)를 빼고 SOI 뒤에 APP1 넣기
+  var i=2;if(jpg[2]===0xFF&&jpg[3]===0xE0){i=4+((jpg[4]<<8)|jpg[5])}
+  var out=new Uint8Array(2+app1.length+jpg.length-i);out[0]=0xFF;out[1]=0xD8;out.set(app1,2);out.set(jpg.subarray(i),2+app1.length);
+  return out;
+}
+
+// 고른 사진의 EXIF 위치·시각 읽기
+function readExif(buf){
+  var r={},dv=new DataView(buf);
+  try{
+    if(dv.getUint16(0)!==0xFFD8)return r;
+    var p=2;
+    while(p<dv.byteLength-4){
+      var mk=dv.getUint16(p),len=dv.getUint16(p+2);
+      if(mk===0xFFE1&&dv.getUint32(p+4)===0x45786966){parse(p+10);break}
+      if((mk&0xFF00)!==0xFF00||mk===0xFFDA)break;p+=2+len;
+    }
+  }catch(e){}
+  return r;
+  function parse(t){
+    var le=dv.getUint16(t)===0x4949;
+    function u16(o){return dv.getUint16(t+o,le)}function u32(o){return dv.getUint32(t+o,le)}
+    function ifd(o){var n=u16(o),m={};for(var i=0;i<n;i++){var e=o+2+i*12;m[u16(e)]={typ:u16(e+2),cnt:u32(e+4),vo:e+8}}return m}
+    function val(x){
+      if(!x)return null;var sz={1:1,2:1,3:2,4:4,5:8,10:8}[x.typ]||1,off=sz*x.cnt>4?u32(x.vo):x.vo;
+      if(x.typ===2){var s='';for(var i=0;i<x.cnt-1;i++)s+=String.fromCharCode(dv.getUint8(t+off+i));return s}
+      if(x.typ===5||x.typ===10){var a=[];for(var j=0;j<x.cnt;j++){var d=u32(off+j*8+4);a.push(d?u32(off+j*8)/d:0)}return a}
+      if(x.typ===3)return u16(off);if(x.typ===4)return u32(off);return dv.getUint8(t+off);
+    }
+    var i0=ifd(u32(4));
+    if(i0[0x8769]){var ex=ifd(val(i0[0x8769])),s=val(ex[0x9003]);if(s){var m=s.match(/(\d+):(\d+):(\d+) (\d+):(\d+):(\d+)/);if(m)r.time=new Date(+m[1],m[2]-1,+m[3],+m[4],+m[5],+m[6])}}
+    if(i0[0x8825]){var g=ifd(val(i0[0x8825])),la=val(g[2]),lo=val(g[4]);
+      if(la&&lo&&(la[0]||lo[0])){r.lat=(la[0]+la[1]/60+la[2]/3600)*(val(g[1])==='S'?-1:1);r.lon=(lo[0]+lo[1]/60+lo[2]/3600)*(val(g[3])==='W'?-1:1);
+        var al=val(g[6]);if(al)r.alt=al[0];var ac=val(g[0x1F]);if(ac)r.acc=ac[0]}}
+  }
+}
+
+// ── 보낼 사진 줄(폰 안에 보관, 전송될 때까지) ──
+var dbp=new Promise(function(res,rej){var q=indexedDB.open('hn28photo',1);q.onupgradeneeded=function(){q.result.createObjectStore('q',{keyPath:'uid'})};q.onsuccess=function(){res(q.result)};q.onerror=function(){rej(q.error)}});
+function tx(mode,fn){return dbp.then(function(db){return new Promise(function(res,rej){var t=db.transaction('q',mode),s=t.objectStore('q'),out=fn(s);t.oncomplete=function(){res(out&&out.result!==undefined?out.result:out)};t.onerror=function(){rej(t.error)}})})}
+function all(){return tx('readonly',function(s){return s.getAll()})}
+function put(it){return tx('readwrite',function(s){s.put(it)})}
+
+var lastItem=null;
+function enqueue(it){
+  if(!it)return;
+  return put(it).then(function(){
+    lastItem=it;
+    $('lastImg').src=URL.createObjectURL(it.blob);$('last').classList.remove('hide');
+    if($('saveLocal').checked){var a=document.createElement('a');a.href=URL.createObjectURL(it.blob);a.download=it.name;document.body.appendChild(a);a.click();a.remove()}
+    say(it.meta.site+' · '+it.meta.cat+' 사진을 저장했습니다. 전송 중…');
+    render();pump();
+  });
+}
+$('share').onclick=function(){
+  if(!lastItem)return;var f=new File([lastItem.blob],lastItem.name,{type:'image/jpeg'});
+  if(navigator.canShare&&navigator.canShare({files:[f]}))navigator.share({files:[f],title:lastItem.name}).catch(function(){});
+  else say('이 폰은 바로 공유를 지원하지 않습니다. 「폰에도 저장」을 켜고 갤러리에서 보내 주세요.','bad');
+};
+
+var busy=false;
+function b64(blob){return new Promise(function(res){var r=new FileReader();r.onload=function(){res(String(r.result).split(',')[1])};r.readAsDataURL(blob)})}
+function pump(){
+  if(busy||!cfg.api||!cfg.key)return render();
+  busy=true;
+  all().then(function(items){
+    var todo=items.filter(function(i){return i.status!=='sent'}).sort(function(a,b){return a.t-b.t});
+    return todo.reduce(function(p,it){return p.then(function(){return send(it)})},Promise.resolve());
+  }).catch(function(){}).then(function(){busy=false;render();cleanup()});
+}
+function send(it){
+  return b64(it.blob).then(function(data){
+    return fetch(cfg.api,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'upload',key:cfg.key,name:it.name,b64:data,meta:it.meta})});
+  }).then(function(r){return r.json()}).then(function(j){
+    if(j&&j.ok){it.status='sent';it.url=j.url;it.err='';say('드라이브로 보냈습니다: '+it.name,'ok')}
+    else{it.status='err';it.err=(j&&j.message)||'전송 실패';if(j&&j.error==='BAD_KEY')$('setup').classList.remove('hide');say(it.err,'bad')}
+    return put(it);
+  }).catch(function(){it.status='wait';it.err='인터넷 연결 대기';return put(it)});
+}
+// 보낸 사진은 최근 30장만 목록에 남기고 지운다
+function cleanup(){all().then(function(items){var s=items.filter(function(i){return i.status==='sent'}).sort(function(a,b){return b.t-a.t});
+  if(s.length>30)tx('readwrite',function(st){s.slice(30).forEach(function(i){st.delete(i.uid)})})})}
+function render(){
+  all().then(function(items){
+    items.sort(function(a,b){return b.t-a.t});
+    var w=items.filter(function(i){return i.status!=='sent'}).length;
+    $('qInfo').textContent=w?'· 보낼 사진 '+w+'장':'· 모두 보냄';
+    var L=$('list');L.innerHTML='';
+    items.slice(0,15).forEach(function(i){
+      var d=document.createElement('div');d.className='it';
+      var im=document.createElement('img');im.src=URL.createObjectURL(i.blob);
+      var tt=document.createElement('div');tt.className='t';
+      var a=document.createElement('div');a.textContent=i.meta.site+' · '+i.meta.cat+(i.meta.memo?' · '+i.meta.memo:'');
+      var b=document.createElement('div');b.style.color='#6b6e72';b.textContent=i.meta.shotAt+' ±'+i.meta.acc+'m'+(i.err?' · '+i.err:'');
+      tt.appendChild(a);tt.appendChild(b);
+      var st=document.createElement('span');st.className='st '+(i.status==='sent'?'sent':i.status==='err'?'err':'wait');st.textContent=i.status==='sent'?'보냄':i.status==='err'?'오류':'대기';
+      d.appendChild(im);d.appendChild(tt);d.appendChild(st);L.appendChild(d);
+    });
+    if(!items.length)L.innerHTML='<div class="note">아직 찍은 사진이 없습니다.</div>';
+  });
+}
+$('retry').onclick=function(){all().then(function(items){return Promise.all(items.filter(function(i){return i.status==='err'}).map(function(i){i.status='wait';return put(i)}))}).then(pump)};
+window.addEventListener('online',pump);setInterval(pump,30000);render();pump();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(function(){});
+})();
+</script>
+</body></html>
