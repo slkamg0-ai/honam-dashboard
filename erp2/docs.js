@@ -470,6 +470,60 @@
     });
   }
 
+  // ── 첨부 풀세트 PDF (PDF·JPG·PNG 첨부를 한 파일로 묶기) ──
+  var FULLSET_EXT = { pdf: 1, jpg: 1, jpeg: 1, png: 1 };
+  /** files[k]를 순서대로 받아 merged에 쌓는다. 하나씩 끝내고 다음으로 넘어간다(한 번에 여러 개를 동시에 받지 않는다). */
+  function fullsetStep(docId, files, k, merged, skip, msgEl, done) {
+    if (k >= files.length) { done(); return; }
+    var f = files[k], ext = extOf(f.name);
+    if (!FULLSET_EXT[ext]) { skip.push(f.name + ' (PDF·JPG·PNG 만 묶을 수 있음)'); fullsetStep(docId, files, k + 1, merged, skip, msgEl, done); return; }
+    msgEl.textContent = '묶는 중… (' + (k + 1) + '/' + files.length + ') ' + f.name;
+    E.api('getDocFile', { id: docId, n: f.n }, 120000).then(function (r) {
+      if (E.authLost(r)) return;
+      if (!r || !r.ok) { skip.push(f.name + ' (불러오지 못함)'); fullsetStep(docId, files, k + 1, merged, skip, msgEl, done); return; }
+      var bytes = fromB64(r.data);
+      sha256Of(bytes.buffer).then(function (h) {
+        if (h !== f.sha) { skip.push(f.name + ' (확인값이 달라 건너뜀)'); fullsetStep(docId, files, k + 1, merged, skip, msgEl, done); return; }
+        var next = function () { fullsetStep(docId, files, k + 1, merged, skip, msgEl, done); };
+        if (ext === 'pdf') {
+          window.PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true }).then(function (src) {
+            return merged.copyPages(src, src.getPageIndices());
+          }).then(function (pages) { pages.forEach(function (pg) { merged.addPage(pg); }); next(); })
+            .catch(function () { skip.push(f.name + ' (PDF를 열지 못함, 암호화됐을 수 있음)'); next(); });
+        } else {
+          var embed = ext === 'png' ? merged.embedPng(bytes) : merged.embedJpg(bytes);
+          embed.then(function (img) {
+            var maxW = 595.28, maxH = 841.89; // A4(세로), pt
+            var sc = Math.min(maxW / img.width, maxH / img.height, 1);
+            var pw = img.width * sc, ph = img.height * sc;
+            var page = merged.addPage([maxW, maxH]);
+            page.drawImage(img, { x: (maxW - pw) / 2, y: (maxH - ph) / 2, width: pw, height: ph });
+            next();
+          }).catch(function () { skip.push(f.name + ' (이미지를 열지 못함)'); next(); });
+        }
+      });
+    });
+  }
+  function buildFullset(i, btn, msgEl) {
+    if (busy) return;
+    if (!window.PDFLib) { msgEl.textContent = 'PDF 묶기 기능을 불러오지 못했습니다(네트워크를 확인해 주세요).'; return; }
+    var files = (i.files || []).slice().sort(function (a, b) { return a.n - b.n; });
+    if (!files.length) return;
+    busy = true; btn.disabled = true; msgEl.textContent = '묶는 중…';
+    var skip = [];
+    window.PDFLib.PDFDocument.create().then(function (merged) {
+      fullsetStep(i.id, files, 0, merged, skip, msgEl, function () {
+        busy = false; btn.disabled = false;
+        if (!merged.getPageCount()) { msgEl.textContent = '합칠 수 있는 첨부(PDF·JPG·PNG)가 없습니다.' + (skip.length ? ' 건너뜀: ' + skip.join(', ') : ''); return; }
+        merged.save().then(function (bytes) {
+          saveBlob(i.docNo + '_첨부풀세트.pdf', bytes);
+          var okCount = files.length - skip.length;
+          msgEl.textContent = '첨부 ' + okCount + '/' + files.length + '건을 묶어 내려받았습니다.' + (skip.length ? ' 묶지 못한 파일: ' + skip.join(', ') : '');
+        }, function () { msgEl.textContent = 'PDF를 묶는 데 실패했습니다.'; });
+      });
+    }, function () { busy = false; btn.disabled = false; msgEl.textContent = 'PDF 묶기 기능을 시작하지 못했습니다.'; });
+  }
+
   // ── 상세 ──
   function kv(box, k, v) { var g = box.querySelector('.kv') || box.appendChild(el('div', 'kv')); g.appendChild(el('b', '', k)); g.appendChild(el('span', '', v)); }
   function kvLink(box, k, text, url) {
@@ -529,6 +583,13 @@
       if (previewable(f.name)) { var pv = el('button', '', '미리보기'); pv.type = 'button'; pv.onclick = function () { previewSaved(i.id, f); }; r.appendChild(pv); }
       var b = el('button', '', '내려받기'); b.type = 'button'; b.onclick = function () { downloadFile(i, f); }; r.appendChild(b); fbox.appendChild(r);
     });
+    if (fbox) {
+      var fsRow = el('div'); fsRow.style.cssText = 'margin-top:8px';
+      var fsBtn = el('button', 'sm', '첨부 풀세트 PDF로 묶기'); fsBtn.type = 'button';
+      var fsMsg = el('span', 'desc'); fsMsg.style.cssText = 'margin-left:8px';
+      fsBtn.onclick = function () { buildFullset(i, fsBtn, fsMsg); };
+      fsRow.appendChild(fsBtn); fsRow.appendChild(fsMsg); p.appendChild(fsRow);
+    }
     var btns = el('div', 'row-btns'); area.appendChild(btns);
     var msg = el('div', 'msg'); msg.id = 'dDMsg'; p.appendChild(msg);
     if (flash) setMsg('dDMsg', flash, true);
