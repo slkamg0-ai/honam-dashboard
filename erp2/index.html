@@ -365,7 +365,10 @@
   @media (max-width: 520px) { .urow { grid-template-columns: 1fr; } .acts { justify-content: flex-start; } .grid2 { grid-template-columns: 1fr; } }
 </style>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<!-- v2.46: 글꼴 CSS가 늦거나 막혀도 화면이 기다리지 않게(받는 동안은 기본 글꼴, 받으면 바뀜) -->
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&display=swap" rel="stylesheet"></noscript>
 <link rel="stylesheet" href="theme.css">
 </head>
 <body>
@@ -1180,10 +1183,10 @@
   };
 
   // 아래의 모듈 파일(expense·ops·docs·dash …)이 모두 연결 지점을 등록한 뒤에 시작한다. (느린 통신에서 뒤쪽 파일이 늦게 오면 홈 숫자가 안 뜨는 일을 막는다)
-  if (document.readyState === 'complete') setTimeout(boot, 0); else window.addEventListener('load', boot);
+  // v2.46: 'load'(글꼴·아이콘까지 다 받을 때) 대신 'DOMContentLoaded'에서 시작한다. 아래 모듈 파일은 모두 일반 <script>라 이 시점에는 이미 실행이 끝나 있다.
+  if (document.readyState !== 'loading') setTimeout(boot, 0); else document.addEventListener('DOMContentLoaded', boot);
 })();
 </script>
-<script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
 <script src="expense.js"></script>
 <script src="mile.js"></script>
 <script src="export.js"></script>

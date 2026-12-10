@@ -1,5 +1,6 @@
 /**
  * HN28 현장 ERP v2 — 서버 (Apps Script)  1단계 로그인·직원 관리 / 2단계 경비 입력·결재·문서번호·영수증 / 3단계 월 마감·누락분 / 4단계 작업일보
+ *  v2.46: 속도 — 한 요청 안에서 DB 스프레드시트·시트를 한 번만 열고 다시 씀(getDb_·ensureSheet_ 기억). 동작·시트 구조는 그대로
  *  v2.43: 경비 「전결」(일괄승인) — 1만원 미만 경비는 결재함에서 여러 건을 한 번에 검토완료·승인 처리(bulkApproveExpenses). 금액 기준(EXP_JEOLGYEOL_LIMIT)은 서버가 다시 확인하고, 자기 경비·소장전결 등 기존 권한 규칙은 그대로 지킨다
  *  v2.42: 「차량운행일지」 — 업무용 개인차량 주유비 지원 기록(listMileage/saveMileage/deleteMileage), 단가 설정(리터당단가÷기준연비, 현장소장만 saveMileCfg), 월마감(closeMileMonth/reopenMileMonth·mileMonthSummary). 시트 '차량운행'·'차량단가설정'·'차량마감' 새로 추가(기존 시트는 그대로)
  *  v2.40: 한글 공문 양식의 발신 명의를 다시 「대표이사 박해림」으로(현장소장 지시 2026-11-27) — 양식 v4(v3에서 발신 명의만 바꾼 것)로 교체
@@ -93,7 +94,7 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.43' }; }
+function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.46' }; }
 
 function route_(req) {
   const t0 = Date.now();
@@ -496,18 +497,27 @@ function makeTempPin_() {
 
 // ───────────────────────────── 시트(DB) ─────────────────────────────
 
+// v2.46: 한 요청(실행) 안에서는 DB 스프레드시트를 한 번만 열고, 시트도 이름별로 한 번만 찾는다.
+//  (예전에는 getDb_()를 부를 때마다 PropertiesService 읽기 + openById 를 새로 해서, 시트 여러 개를 쓰는 요청이 그만큼 느렸다)
+//  전역 변수는 요청이 끝나면 사라지므로 다른 사람의 요청·다음 요청과 섞이지 않는다.
+var DB_MEMO_ = null, SHEET_MEMO_ = {};
 function getDb_() {
+  if (DB_MEMO_) return DB_MEMO_;
   const props = PropertiesService.getScriptProperties();
   const id = props.getProperty('DB_ID');
-  if (id) { try { return SpreadsheetApp.openById(id); } catch (e) { /* 지워졌으면 새로 만든다 */ } }
+  if (id) { try { DB_MEMO_ = SpreadsheetApp.openById(id); return DB_MEMO_; } catch (e) { /* 지워졌으면 새로 만든다 */ } }
   const ss = SpreadsheetApp.create(DB_NAME);
   props.setProperty('DB_ID', ss.getId());
+  DB_MEMO_ = ss; SHEET_MEMO_ = {};
   return ss;
 }
 
 function ensureSheet_(ss, name, headers) {
+  const memo = ss === DB_MEMO_;
+  if (memo && SHEET_MEMO_[name]) return SHEET_MEMO_[name];
   let sh = ss.getSheetByName(name);
   if (!sh) { sh = ss.insertSheet(name); sh.appendRow(headers); }
+  if (memo) SHEET_MEMO_[name] = sh;
   return sh;
 }
 

@@ -504,14 +504,28 @@
       });
     });
   }
+  // pdf-lib(약 0.5MB)는 처음 묶을 때만 받는다(v2.46 — 예전에는 모든 화면을 열 때마다 받았다)
+  var PDFLIB_URL = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js', pdfLibWait = null;
+  function loadPdfLib() {
+    if (window.PDFLib) return Promise.resolve(window.PDFLib);
+    if (pdfLibWait) return pdfLibWait;
+    pdfLibWait = new Promise(function (res, rej) {
+      var s = document.createElement('script'); s.src = PDFLIB_URL; s.async = true;
+      s.onload = function () { if (window.PDFLib) res(window.PDFLib); else { pdfLibWait = null; rej(new Error('no PDFLib')); } };
+      s.onerror = function () { pdfLibWait = null; s.parentNode && s.parentNode.removeChild(s); rej(new Error('load fail')); };
+      document.head.appendChild(s);
+    });
+    return pdfLibWait;
+  }
   function buildFullset(i, btn, msgEl) {
     if (busy) return;
-    if (!window.PDFLib) { msgEl.textContent = 'PDF 묶기 기능을 불러오지 못했습니다(네트워크를 확인해 주세요).'; return; }
     var files = (i.files || []).slice().sort(function (a, b) { return a.n - b.n; });
     if (!files.length) return;
-    busy = true; btn.disabled = true; msgEl.textContent = '묶는 중…';
+    busy = true; btn.disabled = true; msgEl.textContent = 'PDF 기능 불러오는 중…';
     var skip = [];
-    window.PDFLib.PDFDocument.create().then(function (merged) {
+    loadPdfLib().then(function (PL) { msgEl.textContent = '묶는 중…'; return PL.PDFDocument.create(); }, function (e) {
+      busy = false; btn.disabled = false; msgEl.textContent = 'PDF 묶기 기능을 불러오지 못했습니다(네트워크를 확인해 주세요).'; throw e;
+    }).then(function (merged) {
       fullsetStep(i.id, files, 0, merged, skip, msgEl, function () {
         busy = false; btn.disabled = false;
         if (!merged.getPageCount()) { msgEl.textContent = '합칠 수 있는 첨부(PDF·JPG·PNG)가 없습니다.' + (skip.length ? ' 건너뜀: ' + skip.join(', ') : ''); return; }
@@ -521,7 +535,7 @@
           msgEl.textContent = '첨부 ' + okCount + '/' + files.length + '건을 묶어 내려받았습니다.' + (skip.length ? ' 묶지 못한 파일: ' + skip.join(', ') : '');
         }, function () { msgEl.textContent = 'PDF를 묶는 데 실패했습니다.'; });
       });
-    }, function () { busy = false; btn.disabled = false; msgEl.textContent = 'PDF 묶기 기능을 시작하지 못했습니다.'; });
+    }).catch(function () { if (busy) { busy = false; btn.disabled = false; msgEl.textContent = 'PDF 묶기 기능을 시작하지 못했습니다.'; } });
   }
 
   // ── 상세 ──
