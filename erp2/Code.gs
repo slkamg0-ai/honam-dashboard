@@ -1,5 +1,6 @@
 /**
  * HN28 현장 ERP v2 — 서버 (Apps Script)  1단계 로그인·직원 관리 / 2단계 경비 입력·결재·문서번호·영수증 / 3단계 월 마감·누락분 / 4단계 작업일보
+ *  v2.47: 「현장사진 앱」 — 로그인한 직원에게 현장사진 앱 연결 주소를 내준다(photoLink). 주소 등록·변경은 현장소장만(savePhotoLink, 스크립트 속성 PHOTO_LINK)
  *  v2.46: 속도 — 한 요청 안에서 DB 스프레드시트·시트를 한 번만 열고 다시 씀(getDb_·ensureSheet_ 기억). 동작·시트 구조는 그대로
  *  v2.43: 경비 「전결」(일괄승인) — 1만원 미만 경비는 결재함에서 여러 건을 한 번에 검토완료·승인 처리(bulkApproveExpenses). 금액 기준(EXP_JEOLGYEOL_LIMIT)은 서버가 다시 확인하고, 자기 경비·소장전결 등 기존 권한 규칙은 그대로 지킨다
  *  v2.42: 「차량운행일지」 — 업무용 개인차량 주유비 지원 기록(listMileage/saveMileage/deleteMileage), 단가 설정(리터당단가÷기준연비, 현장소장만 saveMileCfg), 월마감(closeMileMonth/reopenMileMonth·mileMonthSummary). 시트 '차량운행'·'차량단가설정'·'차량마감' 새로 추가(기존 시트는 그대로)
@@ -94,7 +95,7 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.46' }; }
+function ping_() { return { ok: true, now: new Date().toISOString(), tz: Session.getScriptTimeZone(), version: 'v2.47' }; }
 
 function route_(req) {
   const t0 = Date.now();
@@ -104,6 +105,8 @@ function route_(req) {
       case 'ping': out = ping_(); break;
       case 'login': out = login_(req); break;
       case 'whoami': out = whoami_(req); break;
+      case 'photoLink': out = photoLink_(req); break;
+      case 'savePhotoLink': out = savePhotoLink_(req); break;
       case 'logout': out = logout_(req); break;
       case 'changePin': out = changePin_(req); break;
       case 'listUsers': out = listUsers_(req); break;
@@ -264,6 +267,27 @@ function whoami_(req) {
   const found = findUser_(ensureUsersSheet_(getDb_()), s.id);
   const u = found ? publicUser_(found.row) : { loginId: s.id, name: s.name, role: s.role, title: '', duty: '', duties: [] };
   return { ok: true, mustChangePin: !!s.must, user: { loginId: s.id, name: u.name, role: s.role, title: u.title, duty: u.duty, duties: u.duties }, orgSetup: orgSetupDone_() };
+}
+
+// ── v2.47 현장사진 앱 연결 주소 ──
+const PHOTO_APP_PREFIX = 'https://slkamg0-ai.github.io/honam-dashboard/photo/#';
+function photoLink_(req) {
+  const s = getSession_(req.token);
+  if (!s) return fail_('AUTH', '로그인이 필요하거나 시간이 지나 만료되었습니다.');
+  const link = PropertiesService.getScriptProperties().getProperty('PHOTO_LINK') || '';
+  return { ok: true, link: link, canSet: s.role === MANAGER_ROLE };
+}
+function savePhotoLink_(req) {
+  const s = getSession_(req.token);
+  if (!s) return fail_('AUTH', '로그인이 필요하거나 시간이 지나 만료되었습니다.');
+  if (s.role !== MANAGER_ROLE) return fail_('FORBIDDEN', '현장소장만 사진앱 연결 주소를 등록할 수 있습니다.');
+  const link = String(req.link || '').trim();
+  if (link && !(link.indexOf(PHOTO_APP_PREFIX) === 0 && /[#&]k=[^&]+/.test(link) && /[#&]api=https?(%3A|:)/.test(link))) {
+    return fail_('PARAM', '현장사진 Apps Script의 setup 로그에 나온 주소(…/photo/#k=…&api=…)를 그대로 붙여넣어 주세요.');
+  }
+  if (link) PropertiesService.getScriptProperties().setProperty('PHOTO_LINK', link);
+  else PropertiesService.getScriptProperties().deleteProperty('PHOTO_LINK');
+  return { ok: true, link: link };
 }
 
 function logout_(req) {
