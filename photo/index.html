@@ -62,7 +62,7 @@ label.tg input{width:20px;height:20px}
 #camCnt{min-width:64px;text-align:right;font-weight:700}
 </style>
 </head><body>
-<header><div><b>HN28 현장사진</b><br><small>위치·시각이 사진에 박혀 드라이브로 바로 갑니다</small></div><small id="ver">p1.2</small></header>
+<header><div><b>HN28 현장사진</b><br><small>위치·시각이 사진에 박혀 드라이브로 바로 갑니다</small></div><small id="ver">p1.3</small></header>
 <main>
 
 <div id="setup" class="card hide">
@@ -143,7 +143,7 @@ label.tg input{width:20px;height:20px}
 </div>
 <script>
 (function(){'use strict';
-var VER='p1.2';
+var VER='p1.3';
 // 개소 좌표: 측량 확정좌표 v2 CP 평균(WGS84). 07번은 미관측.
 var SITES=[
 ['01번','호남고속선 122k077 회룡터널 종점',35.653252,126.889787],
@@ -179,7 +179,9 @@ var CO='(주)동우건설 호남고속선 재해예방공사';
 
 var $=function(id){return document.getElementById(id)};
 var LS=window.localStorage;
-var cfg={api:LS.getItem('hp_api')||'',key:LS.getItem('hp_key')||''};
+// 사진 받는 곳(HN28_현장사진_API 웹 앱) 기본 주소. 열쇠(k)가 없으면 아무것도 저장할 수 없어 공개돼도 안전하다.
+var DEFAULT_API='https://script.google.com/macros/s/AKfycbzh7zcYPuUjNQLeRlbNk3Viec9vHFYjFU27GinN8Uz-k6JCgUuBpREX6qE83KiAxPIr2Q/exec';
+var cfg={api:LS.getItem('hp_api')||DEFAULT_API,key:LS.getItem('hp_key')||''};
 var pos=null, cat=LS.getItem('hp_cat')||'공사전', manualSite=false;
 window.__hpCat=function(){return cat};
 
