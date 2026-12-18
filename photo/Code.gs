@@ -12,7 +12,7 @@
  *   3) 「실행 로그」에 나온 직원용 연결 주소를 폰에서 한 번 열면 끝 (카톡으로 직원에게 보내도 됨)
  */
 
-const PHOTO_VERSION = 'p1.0';
+const PHOTO_VERSION = 'p1.2';
 const UPLOAD_PATH = ['Work', '호남고속선', '08_현장사진·드론', '현장사진_업로드'];
 const LOG_NAME = '_현장사진_전송기록';
 const APP_URL = 'https://slkamg0-ai.github.io/honam-dashboard/photo/';
@@ -88,9 +88,12 @@ function upload_(req) {
     const desc = [m.site || '개소미상', m.cat || '', m.memo || '',
       '위도 ' + m.lat + ', 경도 ' + m.lon + ' (±' + m.acc + 'm)', m.shotAt || '', m.by || ''].filter(String).join(' | ');
     f.setDescription(desc);
-    const sh = logSheet_(folder);
-    sh.appendRow([new Date(), m.shotAt || '', m.site || '', m.siteName || '', m.dist === '' || m.dist == null ? '' : m.dist,
-      m.cat || '', m.memo || '', m.lat, m.lon, m.acc, m.locSrc || '', m.by || '', name, f.getUrl()]);
+    // 기록 시트에 못 써도 사진 저장은 성공으로 본다
+    try {
+      const sh = logSheet_(folder);
+      sh.appendRow([new Date(), m.shotAt || '', m.site || '', m.siteName || '', m.dist === '' || m.dist == null ? '' : m.dist,
+        m.cat || '', m.memo || '', m.lat, m.lon, m.acc, m.locSrc || '', m.by || '', name, f.getUrl()]);
+    } catch (e) { console.warn('기록 시트 실패: ' + e); }
     const out = { ok: true, id: f.getId(), url: f.getUrl(), name: name };
     if (ck) cache.put(ck, JSON.stringify(out), 21600);
     return out;

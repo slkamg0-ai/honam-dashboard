@@ -52,9 +52,17 @@ label.tg input{width:20px;height:20px}
 #idEdit{flex:1;overflow:auto}#idWrap{position:relative}#idCv{width:100%;display:block;border-radius:8px;touch-action:none}
 #idBtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;padding-bottom:env(safe-area-inset-bottom)}
 #idBtns>*{flex:1 1 40%;margin:0}#idBtns .big{font-size:18px;padding:14px}
+#camv{position:fixed;inset:0;background:#000;color:#fff;z-index:40;display:flex;flex-direction:column}
+#camTop{display:flex;justify-content:space-between;gap:8px;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top));font-size:13px;font-weight:700}
+#camBox{position:relative;flex:1;overflow:hidden}#camVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+#camFlash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .15s}
+#camBtns{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;padding-bottom:max(16px,env(safe-area-inset-bottom))}
+#camBtns .sec{width:auto;background:#222;color:#fff;border-color:#444}
+#camSnap{width:76px;height:76px;border-radius:50%;border:5px solid #fff;background:#e9e9ea}#camSnap:active{background:#ffe066}
+#camCnt{min-width:64px;text-align:right;font-weight:700}
 </style>
 </head><body>
-<header><div><b>HN28 현장사진</b><br><small>위치·시각이 사진에 박혀 드라이브로 바로 갑니다</small></div><small id="ver">p1.1</small></header>
+<header><div><b>HN28 현장사진</b><br><small>위치·시각이 사진에 박혀 드라이브로 바로 갑니다</small></div><small id="ver">p1.2</small></header>
 <main>
 
 <div id="setup" class="card hide">
@@ -64,6 +72,10 @@ label.tg input{width:20px;height:20px}
   <input type="text" id="sKey" placeholder="연결 열쇠" autocomplete="off">
   <button class="sec" id="sSave">연결 저장</button>
 </div>
+
+<div class="card" id="conn"><div style="display:flex;gap:10px;align-items:center"><div id="cdot" style="width:14px;height:14px;border-radius:50%;background:#999;flex:none"></div>
+  <div style="flex:1"><div id="cTxt" style="font-weight:700">드라이브 연결 확인 중…</div><div id="cSub" style="font-size:13px;color:var(--sub)"></div></div>
+  <button class="sec" id="cTest" style="width:auto;padding:8px 10px;font-size:13px">다시 확인</button></div></div>
 
 <div class="card">
   <div id="gps"><div id="dot"></div><div><div id="gpsTxt">위치 찾는 중…</div><div id="gpsSub">폰의 위치(GPS)를 켜 주세요</div></div></div>
@@ -80,6 +92,7 @@ label.tg input{width:20px;height:20px}
 </div>
 
 <button class="big" id="shoot">📷 사진 찍기</button>
+<div class="row" style="margin-bottom:8px"><button class="sec" id="shootNative" style="font-size:13px;padding:9px">폰 기본 카메라로 찍기</button></div>
 <div class="row"><button class="sec" id="pick">갤러리에서 보내기</button><button class="sec" id="idShoot">🪪 신분증 찍기</button></div>
 <input type="file" id="fCam" accept="image/*" capture="environment" class="hide">
 <input type="file" id="fPick" accept="image/*" multiple class="hide">
@@ -108,6 +121,11 @@ label.tg input{width:20px;height:20px}
 </div>
 
 </main>
+<div id="camv" class="hide">
+  <div id="camTop"><span id="camGps">위치 …</span><span id="camSite"></span></div>
+  <div id="camBox"><video id="camVideo" playsinline muted autoplay></video><div id="camFlash"></div></div>
+  <div id="camBtns"><button class="sec" id="camClose">닫기</button><button id="camSnap" aria-label="촬영"></button><div id="camCnt">0장</div></div>
+</div>
 <div id="idv" class="hide">
   <div id="idTop"><b>신분증 촬영</b> · 주민번호 뒷자리·주소를 가려서 보냅니다
     <select id="idType"><option value="rrc">주민등록증</option><option value="dl">운전면허증</option></select></div>
@@ -125,7 +143,7 @@ label.tg input{width:20px;height:20px}
 </div>
 <script>
 (function(){'use strict';
-var VER='p1.1';
+var VER='p1.2';
 // 개소 좌표: 측량 확정좌표 v2 CP 평균(WGS84). 07번은 미관측.
 var SITES=[
 ['01번','호남고속선 122k077 회룡터널 종점',35.653252,126.889787],
@@ -178,7 +196,7 @@ $('sSave').onclick=function(){
   var a=$('sApi').value.trim(),k=$('sKey').value.trim();
   if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(a)){say('웹 앱 주소는 https://script.google.com/…/exec 형식이어야 합니다.','bad');return}
   if(!k){say('연결 열쇠를 넣어 주세요.','bad');return}
-  cfg.api=a;cfg.key=k;LS.setItem('hp_api',a);LS.setItem('hp_key',k);showSetup();say('연결을 저장했습니다.','ok');pump();
+  cfg.api=a;cfg.key=k;LS.setItem('hp_api',a);LS.setItem('hp_key',k);showSetup();say('연결을 저장했습니다.','ok');connCheck();
 };
 $('reset').onclick=function(e){e.preventDefault();$('setup').classList.remove('hide');window.scrollTo(0,0)};
 showSetup();
@@ -259,9 +277,39 @@ function freshPos(){
 
 // ── 사진 찍기·고르기 ──
 var shotPos=null;
-$('shoot').onclick=function(){
+$('shootNative').onclick=function(){
   if(!pos){say('아직 위치를 못 잡았습니다. 위치를 켜고 잠시 기다리면 초록불이 됩니다. 그래도 찍으면 찍은 뒤 위치를 다시 잡습니다.','bad')}
   shotPos=pos;$('fCam').value='';$('fCam').click();
+};
+// 앱 안 카메라: 폰 카메라 앱으로 넘어가지 않아 앱이 꺼지거나 사진이 사라지지 않는다
+var camStream=null,camTrack=null,camIC=null,camN=0,camTimer=0;
+function camInfo(){
+  $('camGps').textContent=pos?('위치 ±'+Math.round(pos.acc)+'m'):'위치 찾는 중…';
+  $('camGps').style.color=pos&&pos.acc<=OK_ACC?'#8ce99a':'#ffa8a8';
+  var st=pos?siteFor(pos.lat,pos.lon):null;$('camSite').textContent=(st?st.code:'')+' · '+cat;
+}
+$('shoot').onclick=function(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('shootNative').click();return}
+  $('camv').classList.remove('hide');camN=0;$('camCnt').textContent='0장';camInfo();camTimer=setInterval(camInfo,1000);
+  navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:4032},height:{ideal:3024}},audio:false}).then(function(st){
+    camStream=st;camTrack=st.getVideoTracks()[0];$('camVideo').srcObject=st;$('camVideo').play().catch(function(){});
+    try{camIC=window.ImageCapture?new ImageCapture(camTrack):null}catch(e){camIC=null}
+  }).catch(function(){camClose();say('앱 안 카메라를 쓸 수 없어 폰 기본 카메라로 엽니다.','bad');$('shootNative').click()});
+};
+function camClose(){clearInterval(camTimer);if(camStream)camStream.getTracks().forEach(function(t){t.stop()});camStream=camTrack=camIC=null;$('camv').classList.add('hide')}
+$('camClose').onclick=camClose;
+function frameBlob(){
+  var v=$('camVideo'),cv=document.createElement('canvas');cv.width=v.videoWidth;cv.height=v.videoHeight;
+  cv.getContext('2d').drawImage(v,0,0);return new Promise(function(r){cv.toBlob(r,'image/jpeg',0.92)});
+}
+$('camSnap').onclick=function(){
+  if(!camStream||!$('camVideo').videoWidth)return;
+  shotPos=pos;var f=$('camFlash');f.style.opacity='.7';setTimeout(function(){f.style.opacity='0'},120);
+  var p=camIC?camIC.takePhoto().catch(function(){return frameBlob()}):frameBlob();
+  p.then(function(b){
+    camN++;$('camCnt').textContent=camN+'장';
+    handle(new File([b],'cam.jpg',{type:'image/jpeg'}),'camera');
+  });
 };
 $('pick').onclick=function(){$('fPick').value='';$('fPick').click()};
 $('fCam').onchange=function(){var f=this.files[0];if(f)handle(f,'camera')};
@@ -438,15 +486,39 @@ function pump(){
     return todo.reduce(function(p,it){return p.then(function(){return send(it)})},Promise.resolve());
   }).catch(function(){}).then(function(){busy=false;render();cleanup()});
 }
+function why(e,text){
+  if(!navigator.onLine)return'인터넷 연결 대기';
+  if(text!=null)return'서버 응답 이상 — 사진앱 Apps Script 배포의 액세스가 「모든 사용자」인지 확인';
+  return'서버 접속 막힘 — 사진앱 Apps Script 배포 액세스(모든 사용자)·연결 주소 확인';
+}
+function post(body){
+  return fetch(cfg.api,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)})
+    .then(function(r){return r.text()}).then(function(t){try{return JSON.parse(t)}catch(e){throw{text:t}}});
+}
 function send(it){
   return b64(it.blob).then(function(data){
-    return fetch(cfg.api,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'upload',key:cfg.key,name:it.name,b64:data,meta:it.meta})});
-  }).then(function(r){return r.json()}).then(function(j){
-    if(j&&j.ok){it.status='sent';it.url=j.url;it.err='';say('드라이브로 보냈습니다: '+it.name,'ok')}
-    else{it.status='err';it.err=(j&&j.message)||'전송 실패';if(j&&j.error==='BAD_KEY')$('setup').classList.remove('hide');say(it.err,'bad')}
+    return post({action:'upload',key:cfg.key,name:it.name,b64:data,meta:it.meta});
+  }).then(function(j){
+    if(j&&j.ok){it.status='sent';it.url=j.url;it.err='';say('드라이브로 보냈습니다: '+it.name,'ok');connShow('ok')}
+    else{it.status='err';it.err=(j&&j.message)||'전송 실패';if(j&&j.error==='BAD_KEY'){$('setup').classList.remove('hide');connShow('bad','열쇠가 맞지 않습니다','ERP 「현장사진 앱」 타일로 다시 열거나 소장님께 새 연결 주소를 받으세요')}say(it.err,'bad')}
     return put(it);
-  }).catch(function(){it.status='wait';it.err='인터넷 연결 대기';return put(it)});
+  }).catch(function(e){it.status='wait';it.err=why(e,e&&e.text);connShow(navigator.onLine?'bad':'mid',it.err);return put(it)});
 }
+// 드라이브 연결 상태: 앱을 열 때와 「다시 확인」 때 서버에 물어본다
+function connShow(st,t,sub){
+  var c={ok:'#2b8a3e',mid:'#c76a00',bad:'#c92a2a'}[st]||'#999';$('cdot').style.background=c;
+  $('cTxt').textContent=st==='ok'?'드라이브 연결 정상':(t||'연결 문제');$('cSub').textContent=sub||(st==='ok'?'찍으면 바로 드라이브로 올라갑니다':'');
+}
+function connCheck(){
+  if(!cfg.api||!cfg.key){connShow('bad','연결 주소가 없습니다','ERP 홈 「현장사진 앱」 타일로 열거나, 소장님께 받은 연결 주소로 열어 주세요');$('setup').classList.remove('hide');return}
+  connShow('mid','드라이브 연결 확인 중…');
+  post({action:'ping',key:cfg.key}).then(function(j){
+    if(j&&j.ok){connShow('ok');pump()}
+    else if(j&&j.error==='BAD_KEY'){connShow('bad','열쇠가 맞지 않습니다','ERP 「현장사진 앱」 타일로 다시 열거나 소장님께 새 연결 주소를 받으세요');$('setup').classList.remove('hide')}
+    else connShow('bad','서버 오류',(j&&j.message)||'');
+  }).catch(function(e){connShow(navigator.onLine?'bad':'mid',why(e,e&&e.text),navigator.onLine?'사진은 폰에 보관 중이며, 고친 뒤 자동으로 다시 보냅니다':'인터넷이 연결되면 자동으로 보냅니다')});
+}
+$('cTest').onclick=function(){connCheck()};
 // 보낸 사진은 최근 30장만 목록에 남기고 지운다
 function cleanup(){all().then(function(items){var s=items.filter(function(i){return i.status==='sent'}).sort(function(a,b){return b.t-a.t});
   if(s.length>30)tx('readwrite',function(st){s.slice(30).forEach(function(i){st.delete(i.uid)})})})}
@@ -470,7 +542,7 @@ function render(){
   });
 }
 $('retry').onclick=function(){all().then(function(items){return Promise.all(items.filter(function(i){return i.status==='err'}).map(function(i){i.status='wait';return put(i)}))}).then(pump)};
-window.addEventListener('online',pump);setInterval(pump,30000);render();pump();
+window.addEventListener('online',connCheck);setInterval(pump,30000);render();connCheck();
 
 // ── 신분증 촬영: 원본은 폰 안에서만 쓰고, 가린 사진만 저장·전송 ──
 // 칸 위치는 카드 크기 기준 비율(x,y,w,h). 카드를 틀에 맞추면 대체로 맞고, 어긋나면 손으로 옮긴다.
