@@ -43,9 +43,18 @@ select,input[type=text]{width:100%;font:inherit;padding:10px;border:1px solid va
 #setup input{margin-bottom:8px}
 label.tg{display:flex;gap:8px;align-items:center;font-size:14px;margin-top:8px}
 label.tg input{width:20px;height:20px}
+#idv{position:fixed;inset:0;background:#111;color:#fff;z-index:50;display:flex;flex-direction:column;padding:10px;padding-top:max(10px,env(safe-area-inset-top))}
+#idTop{font-size:14px;margin-bottom:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}#idTop select{width:auto;padding:6px;font-size:14px}
+#idCam{position:relative;flex:1;overflow:hidden;border-radius:10px;background:#000}
+#idVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#idGuide{position:absolute;left:5%;width:90%;aspect-ratio:85.6/54;top:50%;transform:translateY(-50%);border:3px solid #ffe066;border-radius:12px;box-shadow:0 0 0 2000px rgba(0,0,0,.45)}
+#idGuide span{position:absolute;top:-28px;left:0;right:0;text-align:center;font-size:14px;color:#ffe066;font-weight:700}
+#idEdit{flex:1;overflow:auto}#idWrap{position:relative}#idCv{width:100%;display:block;border-radius:8px;touch-action:none}
+#idBtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;padding-bottom:env(safe-area-inset-bottom)}
+#idBtns>*{flex:1 1 40%;margin:0}#idBtns .big{font-size:18px;padding:14px}
 </style>
 </head><body>
-<header><div><b>HN28 현장사진</b><br><small>위치·시각이 사진에 박혀 드라이브로 바로 갑니다</small></div><small id="ver">p1.0</small></header>
+<header><div><b>HN28 현장사진</b><br><small>위치·시각이 사진에 박혀 드라이브로 바로 갑니다</small></div><small id="ver">p1.1</small></header>
 <main>
 
 <div id="setup" class="card hide">
@@ -71,7 +80,7 @@ label.tg input{width:20px;height:20px}
 </div>
 
 <button class="big" id="shoot">📷 사진 찍기</button>
-<div class="row"><button class="sec" id="pick">갤러리에서 보내기</button></div>
+<div class="row"><button class="sec" id="pick">갤러리에서 보내기</button><button class="sec" id="idShoot">🪪 신분증 찍기</button></div>
 <input type="file" id="fCam" accept="image/*" capture="environment" class="hide">
 <input type="file" id="fPick" accept="image/*" multiple class="hide">
 <div id="msg"></div>
@@ -99,9 +108,24 @@ label.tg input{width:20px;height:20px}
 </div>
 
 </main>
+<div id="idv" class="hide">
+  <div id="idTop"><b>신분증 촬영</b> · 주민번호 뒷자리·주소를 가려서 보냅니다
+    <select id="idType"><option value="rrc">주민등록증</option><option value="dl">운전면허증</option></select></div>
+  <div id="idCam"><video id="idVideo" playsinline muted autoplay></video><div id="idGuide"><span>신분증을 이 틀에 꽉 맞춰 주세요</span></div></div>
+  <div id="idEdit" class="hide"><div id="idWrap"><canvas id="idCv"></canvas></div>
+    <div class="note" style="color:#ddd;margin:6px 2px">빨간 칸이 검게 가려집니다. 칸을 끌어 옮기고, 오른쪽 아래 모서리를 끌어 크기를 바꾸세요. 칸을 누른 뒤 「칸 지우기」로 삭제.</div></div>
+  <div id="idBtns">
+    <button class="sec" id="idCancel">취소</button>
+    <button class="big" id="idSnap">촬영</button>
+    <button class="sec hide" id="idAdd">+ 칸 추가</button>
+    <button class="sec hide" id="idDel">칸 지우기</button>
+    <button class="sec hide" id="idRe">다시 찍기</button>
+    <button class="big hide" id="idOk">가리고 보내기</button>
+  </div>
+</div>
 <script>
 (function(){'use strict';
-var VER='p1.0';
+var VER='p1.1';
 // 개소 좌표: 측량 확정좌표 v2 CP 평균(WGS84). 07번은 미관측.
 var SITES=[
 ['01번','호남고속선 122k077 회룡터널 종점',35.653252,126.889787],
@@ -139,6 +163,7 @@ var $=function(id){return document.getElementById(id)};
 var LS=window.localStorage;
 var cfg={api:LS.getItem('hp_api')||'',key:LS.getItem('hp_key')||''};
 var pos=null, cat=LS.getItem('hp_cat')||'공사전', manualSite=false;
+window.__hpCat=function(){return cat};
 
 // ── 연결 주소(#k=…&api=…) 읽기 ──
 (function(){
@@ -242,7 +267,7 @@ $('pick').onclick=function(){$('fPick').value='';$('fPick').click()};
 $('fCam').onchange=function(){var f=this.files[0];if(f)handle(f,'camera')};
 $('fPick').onchange=function(){var fs=[].slice.call(this.files);(function next(){var f=fs.shift();if(f)handle(f,'pick').then(next)})()};
 
-function handle(file,how){
+function handle(file,how,cOv){
   say('사진 처리 중…');
   return file.arrayBuffer().then(function(buf){
     var ex=readExif(buf);
@@ -259,7 +284,7 @@ function handle(file,how){
       if(!q){say('위치를 못 잡아 사진을 보내지 않았습니다. 위치(GPS)를 켜고 다시 찍어 주세요.','bad');return}
       return go(q,'폰GPS',new Date());
     });
-    function go(q,src,when){return stamp(file,q,src,when).then(enqueue)}
+    function go(q,src,when){return stamp(file,q,src,when,cOv).then(enqueue)}
   }).catch(function(e){say('사진 처리 실패: '+(e&&e.message||e),'bad')});
 }
 
@@ -268,7 +293,8 @@ function ymd(d,s){return d.getFullYear()+(s||'')+pad(d.getMonth()+1)+(s||'')+pad
 function hms(d,s){return pad(d.getHours())+(s||'')+pad(d.getMinutes())+(s||'')+pad(d.getSeconds())}
 
 // ── 사진에 글자 박기 + EXIF 위치 넣기 ──
-function stamp(file,q,src,when){
+function stamp(file,q,src,when,cOv){
+  var cat=cOv||window.__hpCat();
   return loadImg(file).then(function(img){
     var W=img.naturalWidth,H=img.naturalHeight,max=$('hiRes').checked?6000:2560,sc=Math.min(1,max/Math.max(W,H));
     W=Math.round(W*sc);H=Math.round(H*sc);
@@ -445,6 +471,71 @@ function render(){
 }
 $('retry').onclick=function(){all().then(function(items){return Promise.all(items.filter(function(i){return i.status==='err'}).map(function(i){i.status='wait';return put(i)}))}).then(pump)};
 window.addEventListener('online',pump);setInterval(pump,30000);render();pump();
+
+// ── 신분증 촬영: 원본은 폰 안에서만 쓰고, 가린 사진만 저장·전송 ──
+// 칸 위치는 카드 크기 기준 비율(x,y,w,h). 카드를 틀에 맞추면 대체로 맞고, 어긋나면 손으로 옮긴다.
+var ID_TPL={
+  rrc:[[0.28,0.33,0.33,0.15],[0.03,0.47,0.66,0.27]],   // 주민등록증: 주민번호 뒷자리, 주소
+  dl:[[0.56,0.36,0.30,0.12],[0.30,0.47,0.68,0.20]]     // 운전면허증: 주민번호 뒷자리, 주소
+};
+var idStream=null,idImg=null,idBoxes=[],idSel=-1,idDrag=null;
+function idShow(edit){['idSnap'].forEach(function(k){$(k).classList.toggle('hide',edit)});['idAdd','idDel','idRe','idOk'].forEach(function(k){$(k).classList.toggle('hide',!edit)});
+  $('idCam').classList.toggle('hide',edit);$('idEdit').classList.toggle('hide',!edit)}
+function idStop(){if(idStream){idStream.getTracks().forEach(function(t){t.stop()});idStream=null}}
+function idClose(){idStop();idImg=null;idBoxes=[];var cv=$('idCv');cv.width=cv.height=1;$('idv').classList.add('hide')}
+function idStart(){
+  idShow(false);$('idv').classList.remove('hide');
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){say('이 폰은 앱 안 카메라를 지원하지 않습니다.','bad');idClose();return}
+  navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false}).then(function(st){
+    idStream=st;$('idVideo').srcObject=st;$('idVideo').play().catch(function(){});
+  }).catch(function(){say('카메라 권한을 허용해 주세요.','bad');idClose()});
+}
+$('idShoot').onclick=function(){shotPos=pos;idStart()};
+$('idCancel').onclick=idClose;
+$('idRe').onclick=function(){idStart()};
+$('idSnap').onclick=function(){
+  var v=$('idVideo'),vw=v.videoWidth,vh=v.videoHeight;if(!vw)return;
+  // 화면에 보이는 틀 영역을 영상 좌표로 바꿔 잘라 낸다(object-fit:cover 보정)
+  var box=$('idCam').getBoundingClientRect(),g=$('idGuide').getBoundingClientRect();
+  var sc=Math.max(box.width/vw,box.height/vh),ox=(box.width-vw*sc)/2,oy=(box.height-vh*sc)/2;
+  var sx=(g.left-box.left-ox)/sc,sy=(g.top-box.top-oy)/sc,sw=g.width/sc,sh=g.height/sc;
+  var W=1400,H=Math.round(W*54/85.6),cv=$('idCv');cv.width=W;cv.height=H;
+  cv.getContext('2d').drawImage(v,sx,sy,sw,sh,0,0,W,H);
+  idImg=cv.getContext('2d').getImageData(0,0,W,H);idStop();
+  idBoxes=ID_TPL[$('idType').value].map(function(b){return[b[0]*W,b[1]*H,b[2]*W,b[3]*H]});idSel=-1;
+  idShow(true);idDraw();
+};
+$('idType').onchange=function(){if(idImg){var W=$('idCv').width,H=$('idCv').height;idBoxes=ID_TPL[this.value].map(function(b){return[b[0]*W,b[1]*H,b[2]*W,b[3]*H]});idSel=-1;idDraw()}};
+function idDraw(final){
+  var cv=$('idCv'),g=cv.getContext('2d');g.putImageData(idImg,0,0);
+  idBoxes.forEach(function(b,i){
+    if(final){g.fillStyle='#000';g.fillRect(b[0],b[1],b[2],b[3]);return}
+    g.fillStyle='rgba(220,30,30,.55)';g.fillRect(b[0],b[1],b[2],b[3]);
+    g.lineWidth=i===idSel?6:3;g.strokeStyle=i===idSel?'#ffe066':'#fff';g.strokeRect(b[0],b[1],b[2],b[3]);
+    g.fillStyle='#fff';g.fillRect(b[0]+b[2]-34,b[1]+b[3]-34,34,34);
+  });
+}
+function idPt(e){var r=$('idCv').getBoundingClientRect(),k=$('idCv').width/r.width;return[(e.clientX-r.left)*k,(e.clientY-r.top)*k]}
+$('idCv').addEventListener('pointerdown',function(e){
+  var p=idPt(e);idSel=-1;idDrag=null;
+  for(var i=idBoxes.length-1;i>=0;i--){var b=idBoxes[i];
+    if(p[0]>=b[0]+b[2]-50&&p[0]<=b[0]+b[2]+20&&p[1]>=b[1]+b[3]-50&&p[1]<=b[1]+b[3]+20){idSel=i;idDrag={i:i,mode:'size',p:p,b:b.slice()};break}
+    if(p[0]>=b[0]&&p[0]<=b[0]+b[2]&&p[1]>=b[1]&&p[1]<=b[1]+b[3]){idSel=i;idDrag={i:i,mode:'move',p:p,b:b.slice()};break}}
+  if(idDrag)this.setPointerCapture(e.pointerId);idDraw();
+});
+$('idCv').addEventListener('pointermove',function(e){if(!idDrag)return;var p=idPt(e),d=idDrag,dx=p[0]-d.p[0],dy=p[1]-d.p[1],b=idBoxes[d.i];
+  if(d.mode==='move'){b[0]=d.b[0]+dx;b[1]=d.b[1]+dy}else{b[2]=Math.max(40,d.b[2]+dx);b[3]=Math.max(30,d.b[3]+dy)}idDraw()});
+$('idCv').addEventListener('pointerup',function(){idDrag=null});
+$('idAdd').onclick=function(){var W=$('idCv').width,H=$('idCv').height;idBoxes.push([W*0.35,H*0.4,W*0.3,H*0.15]);idSel=idBoxes.length-1;idDraw()};
+$('idDel').onclick=function(){if(idSel>=0){idBoxes.splice(idSel,1);idSel=-1;idDraw()}else say('지울 칸을 먼저 눌러 주세요.','bad')};
+$('idOk').onclick=function(){
+  if(!idBoxes.length&&!confirm('가림 칸이 없습니다. 그대로 보낼까요?'))return;
+  idDraw(true);
+  $('idCv').toBlob(function(b){
+    var f=new File([b],'id.jpg',{type:'image/jpeg'});idClose();
+    handle(f,'camera','신분증');
+  },'image/jpeg',0.92);
+};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(function(){});
 })();
 </script>
