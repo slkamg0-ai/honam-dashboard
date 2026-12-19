@@ -62,7 +62,7 @@ label.tg input{width:20px;height:20px}
 #camCnt{min-width:64px;text-align:right;font-weight:700}
 </style>
 </head><body>
-<header><div><b>HN28 현장사진</b><br><small>위치·시각이 사진에 박혀 드라이브로 바로 갑니다</small></div><small id="ver">p1.3</small></header>
+<header><div><b>HN28 현장사진</b><br><small>위치·시각이 사진에 박혀 드라이브로 바로 갑니다</small></div><small id="ver">p1.4</small></header>
 <main>
 
 <div id="setup" class="card hide">
@@ -143,7 +143,7 @@ label.tg input{width:20px;height:20px}
 </div>
 <script>
 (function(){'use strict';
-var VER='p1.3';
+var VER='p1.4';
 // 개소 좌표: 측량 확정좌표 v2 CP 평균(WGS84). 07번은 미관측.
 var SITES=[
 ['01번','호남고속선 122k077 회룡터널 종점',35.653252,126.889787],
@@ -321,6 +321,8 @@ function handle(file,how,cOv){
   say('사진 처리 중…');
   return file.arrayBuffer().then(function(buf){
     var ex=readExif(buf);
+    // 착공(2026-11-03) 전에 찍은 사진은 고르더라도 올리지 않는다
+    if(how==='pick'){var t0=ex.time||new Date(file.lastModified);if(t0<new Date(2026,10,3)){say('착공(2026. 11. 3.) 전에 찍은 사진이라 올리지 않았습니다.','bad');return}}
     var p,src,when;
     if(how==='pick'&&ex.lat!=null){p={lat:ex.lat,lon:ex.lon,acc:ex.acc||0,alt:ex.alt};src='사진EXIF';when=ex.time||new Date(file.lastModified)}
     if(p)return go(p,src,when);

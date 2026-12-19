@@ -1,5 +1,5 @@
 #!/bin/bash
-# 현장사진 자동 분류 (맥미니용) v2 — HN28 현장사진 앱 파일명(개소·좌표) 인식 — Antigravity CLI(agy) + 구글 드라이브 데스크톱
+# 현장사진 자동 분류 (맥미니용) v3 — HN28 현장사진 앱 파일명 인식, 착공(2026-11-03) 전 사진·하위 폴더 제외 — Antigravity CLI(agy) + 구글 드라이브 데스크톱
 # 사용: ./photo_sort.sh            (한 번에 최대 MAX장 처리)
 #       MAX=5 ./photo_sort.sh      (처리 장수 조정)
 set -u
@@ -34,11 +34,16 @@ nearest_site() {  # $1=위도 $2=경도 → "개소 거리m"
 }
 
 n=0
-find "$SRC" -maxdepth 2 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.heic' -o -iname '*.png' \) -print0 |
+# v3: 업로드 폴더 바로 아래 사진만 본다(폰 동기화 앱이 만든 하위 폴더 Ebc·sceneofToEBC 등은 건드리지 않음)
+START_DAY="${START_DAY:-20261103}"                 # 착공일. 이보다 앞서 찍은 사진은 분류하지 않음
+find "$SRC" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.heic' -o -iname '*.png' \) -print0 |
 while IFS= read -r -d '' f; do
   [ "$n" -ge "$MAX" ] && break
   n=$((n+1))
   name="$(basename "$f")"
+  # 착공 전 사진은 건너뜀(파일 이름 앞 8자리 날짜 기준, 날짜 없는 이름은 그대로 처리)
+  fday="$(echo "$name" | sed -nE 's/^([0-9]{8})_.*/\1/p')"
+  if [ -n "$fday" ] && [ "$fday" -lt "$START_DAY" ]; then n=$((n-1)); continue; fi
 
   # 촬영일·GPS (맥 기본 메타데이터 mdls 사용)
   shot="$(mdls -raw -name kMDItemContentCreationDate "$f" 2>/dev/null | cut -c1-10)"
